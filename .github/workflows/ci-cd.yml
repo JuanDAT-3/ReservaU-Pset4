@@ -1,0 +1,40 @@
+name: CI/CD ReservaU
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+
+  push:
+    branches:
+      - dev
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  origen:
+    name: origen
+    runs-on: ubuntu-latest
+
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+
+    steps:
+      - name: Verificar rama de origen
+        env:
+          RAMA_ORIGEN: ${{ github.head_ref }}
+          REPO_ORIGEN: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO_DESTINO: ${{ github.repository }}
+
+        run: |
+          echo "Verificando rama de origen..."
+          echo "Rama de origen: $RAMA_ORIGEN"
+
+          if [ "$RAMA_ORIGEN" != "dev" ] || [ "$REPO_ORIGEN" != "$REPO_DESTINO" ]; then
+            echo "::error::La rama main solo acepta Pull Requests desde dev del mismo repositorio."
+            exit 1
+          fi
+
+          echo "Validación exitosa. El Pull Request proviene de dev."
