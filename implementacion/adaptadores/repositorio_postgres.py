@@ -6,7 +6,7 @@ import time
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from casos_de_uso.puertos import RepositorioCalendarios
+from casos_de_uso.puertos import GeneradorIds, RepositorioCalendarios
 from dominio.calendario import CalendarioRecurso
 from dominio.errores import ConflictoDeVersionError
 
@@ -160,3 +160,40 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         if not fila:
             raise KeyError(f"No existe la reserva {id_reserva}")
         return fila[0]
+
+
+class AlmacenPostgres(GeneradorIds):
+    """Esqueleto inicial para fase RED de TDD del almacén de idempotencia y contadores en PostgreSQL."""
+
+    def __init__(
+        self,
+        database_url: str | None = None,
+        *,
+        pool: ConnectionPool | None = None,
+        min_size: int = 1,
+        max_size: int = 5,
+    ):
+        self._database_url = normalizar_database_url(database_url) if pool is None else ""
+        self._pool_propio = False
+        self._pool = pool
+
+    def cerrar(self) -> None:
+        pass
+
+    def __enter__(self) -> "AlmacenPostgres":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.cerrar()
+
+    def siguiente(self, prefijo: str) -> str:
+        raise NotImplementedError("Pendiente de implementar en fase GREEN")
+
+    def iniciar(self, clave: str, huella: str) -> tuple[str, object]:
+        raise NotImplementedError("Pendiente de implementar en fase GREEN")
+
+    def completar(self, clave: str, respuesta) -> None:
+        raise NotImplementedError("Pendiente de implementar en fase GREEN")
+
+    def liberar(self, clave: str) -> None:
+        raise NotImplementedError("Pendiente de implementar en fase GREEN")
