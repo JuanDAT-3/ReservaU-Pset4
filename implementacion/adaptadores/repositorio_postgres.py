@@ -163,7 +163,7 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
 
 
 class AlmacenPostgres(GeneradorIds):
-    """Esqueleto inicial para fase RED de TDD del almacén de idempotencia y contadores en PostgreSQL."""
+    """Almacén compartido en PostgreSQL para generación atómica de IDs y claves de idempotencia."""
 
     def __init__(
         self,
@@ -174,11 +174,35 @@ class AlmacenPostgres(GeneradorIds):
         max_size: int = 5,
     ):
         self._database_url = normalizar_database_url(database_url) if pool is None else ""
-        self._pool_propio = False
-        self._pool = pool
+        self._pool_propio = pool is None
+        self._pool = (
+            pool
+            if pool is not None
+            else ConnectionPool(
+                conninfo=self._database_url,
+                min_size=min_size,
+                max_size=max_size,
+                open=True,
+            )
+        )
+        with self._pool.connection() as con:
+            with con.transaction():
+                con.execute(
+                    "CREATE TABLE IF NOT EXISTS contadores ("
+                    "prefijo TEXT PRIMARY KEY, "
+                    "valor INTEGER NOT NULL)"
+                )
+                con.execute(
+                    "CREATE TABLE IF NOT EXISTS idempotencia ("
+                    "clave TEXT PRIMARY KEY, "
+                    "huella TEXT NOT NULL, "
+                    "respuesta JSONB NULL, "
+                    "creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW())"
+                )
 
     def cerrar(self) -> None:
-        pass
+        if self._pool_propio:
+            self._pool.close()
 
     def __enter__(self) -> "AlmacenPostgres":
         return self
@@ -187,13 +211,49 @@ class AlmacenPostgres(GeneradorIds):
         self.cerrar()
 
     def siguiente(self, prefijo: str) -> str:
-        raise NotImplementedError("Pendiente de implementar en fase GREEN")
+        with self._pool.connection() as con:
+            with con.transaction():
+                valor = con.execute(
+                    "INSERT INTO contadores (prefijo, valor) VALUES (%s, 1) "
+                    "ON CONFLICT (prefijo) DO UPDATE SET valor = contadores.valor + 1 "
+                    "RETURNING valor",
+                    (prefijo,),
+                ).fetchone()[0]
+        return f"{prefijo}-{valor:03d}"
 
     def iniciar(self, clave: str, huella: str) -> tuple[str, object]:
-        raise NotImplementedError("Pendiente de implementar en fase GREEN")
+        with self._pool.connection() as con:
+            with con.transaction():
+                cur = con.execute(
+                    "INSERT INTO idempotencia (clave, huella, respuesta) "
+                    "VALUES (%s, %s, NULL) ON CONFLICT (clave) DO NOTHING",
+                    (clave, huella),
+                )
+                if cur.rowcount == 1:
+                    return "nueva", None
+                fila = con.execute(
+                    "SELECT huella, respuesta FROM idempotencia WHERE clave = %s",
+                    (clave,),
+                ).fetchone()
+        if fila is None:
+            return self.iniciar(clave, huella)
+        huella_previa, resp_previa = fila
+        if huella_previa != huella:
+            return "otro_cuerpo", None
+        if resp_previa is None:
+            return "en_proceso", None
+        respuesta = resp_previa if isinstance(resp_previa, dict) else json.loads(resp_previa)
+        return "repetida", respuesta
 
     def completar(self, clave: str, respuesta) -> None:
-        raise NotImplementedError("Pendiente de implementar en fase GREEN")
+        with self._pool.connection() as con:
+            with con.transaction():
+                con.execute(
+                    "UPDATE idempotencia SET respuesta = %s WHERE clave = %s",
+                    (Jsonb(respuesta), clave),
+                )
 
     def liberar(self, clave: str) -> None:
-        raise NotImplementedError("Pendiente de implementar en fase GREEN")
+        with self._pool.connection() as con:
+            with con.transaction():
+                con.execute("DELETE FROM idempotencia WHERE clave = %s", (clave,))
