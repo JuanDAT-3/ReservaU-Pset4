@@ -162,6 +162,37 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         return fila[0]
 
 
+DDL_ESQUEMA_ALMACEN = (
+    """
+    CREATE TABLE IF NOT EXISTS contadores (
+        prefijo TEXT PRIMARY KEY,
+        valor INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS idempotencia (
+        clave TEXT PRIMARY KEY,
+        huella TEXT NOT NULL,
+        respuesta JSONB NULL,
+        creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+)
+
+SQL_SIGUIENTE_CONTADOR = (
+    "INSERT INTO contadores (prefijo, valor) VALUES (%s, 1) "
+    "ON CONFLICT (prefijo) DO UPDATE SET valor = contadores.valor + 1 "
+    "RETURNING valor"
+)
+SQL_INSERTAR_IDEMPOTENCIA = (
+    "INSERT INTO idempotencia (clave, huella, respuesta) "
+    "VALUES (%s, %s, NULL) ON CONFLICT (clave) DO NOTHING"
+)
+SQL_CONSULTAR_IDEMPOTENCIA = "SELECT huella, respuesta FROM idempotencia WHERE clave = %s"
+SQL_COMPLETAR_IDEMPOTENCIA = "UPDATE idempotencia SET respuesta = %s WHERE clave = %s"
+SQL_LIBERAR_IDEMPOTENCIA = "DELETE FROM idempotencia WHERE clave = %s"
+
+
 class AlmacenPostgres(GeneradorIds):
     """Almacén compartido en PostgreSQL para generación atómica de IDs y claves de idempotencia."""
 
@@ -185,20 +216,13 @@ class AlmacenPostgres(GeneradorIds):
                 open=True,
             )
         )
+        self._inicializar_esquema()
+
+    def _inicializar_esquema(self) -> None:
         with self._pool.connection() as con:
             with con.transaction():
-                con.execute(
-                    "CREATE TABLE IF NOT EXISTS contadores ("
-                    "prefijo TEXT PRIMARY KEY, "
-                    "valor INTEGER NOT NULL)"
-                )
-                con.execute(
-                    "CREATE TABLE IF NOT EXISTS idempotencia ("
-                    "clave TEXT PRIMARY KEY, "
-                    "huella TEXT NOT NULL, "
-                    "respuesta JSONB NULL, "
-                    "creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW())"
-                )
+                for sentencia in DDL_ESQUEMA_ALMACEN:
+                    con.execute(sentencia)
 
     def cerrar(self) -> None:
         if self._pool_propio:
@@ -213,28 +237,16 @@ class AlmacenPostgres(GeneradorIds):
     def siguiente(self, prefijo: str) -> str:
         with self._pool.connection() as con:
             with con.transaction():
-                valor = con.execute(
-                    "INSERT INTO contadores (prefijo, valor) VALUES (%s, 1) "
-                    "ON CONFLICT (prefijo) DO UPDATE SET valor = contadores.valor + 1 "
-                    "RETURNING valor",
-                    (prefijo,),
-                ).fetchone()[0]
+                valor = con.execute(SQL_SIGUIENTE_CONTADOR, (prefijo,)).fetchone()[0]
         return f"{prefijo}-{valor:03d}"
 
     def iniciar(self, clave: str, huella: str) -> tuple[str, object]:
         with self._pool.connection() as con:
             with con.transaction():
-                cur = con.execute(
-                    "INSERT INTO idempotencia (clave, huella, respuesta) "
-                    "VALUES (%s, %s, NULL) ON CONFLICT (clave) DO NOTHING",
-                    (clave, huella),
-                )
+                cur = con.execute(SQL_INSERTAR_IDEMPOTENCIA, (clave, huella))
                 if cur.rowcount == 1:
                     return "nueva", None
-                fila = con.execute(
-                    "SELECT huella, respuesta FROM idempotencia WHERE clave = %s",
-                    (clave,),
-                ).fetchone()
+                fila = con.execute(SQL_CONSULTAR_IDEMPOTENCIA, (clave,)).fetchone()
         if fila is None:
             return self.iniciar(clave, huella)
         huella_previa, resp_previa = fila
@@ -248,12 +260,9 @@ class AlmacenPostgres(GeneradorIds):
     def completar(self, clave: str, respuesta) -> None:
         with self._pool.connection() as con:
             with con.transaction():
-                con.execute(
-                    "UPDATE idempotencia SET respuesta = %s WHERE clave = %s",
-                    (Jsonb(respuesta), clave),
-                )
+                con.execute(SQL_COMPLETAR_IDEMPOTENCIA, (Jsonb(respuesta), clave))
 
     def liberar(self, clave: str) -> None:
         with self._pool.connection() as con:
             with con.transaction():
-                con.execute("DELETE FROM idempotencia WHERE clave = %s", (clave,))
+                con.execute(SQL_LIBERAR_IDEMPOTENCIA, (clave,))
