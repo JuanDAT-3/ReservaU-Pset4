@@ -26,11 +26,10 @@ from dominio.reserva import ReservaEquipoOficial, ReservaRegular
 from dominio.solicitante import RolCapitan, RolEstudiante
 
 
-@pytest.fixture
-def database_url() -> str:
-    url = os.getenv("DATABASE_URL")
+def _obtener_test_database_url() -> str:
+    url = os.getenv("TEST_DATABASE_URL", "").strip()
     if not url:
-        pytest.skip("DATABASE_URL no configurada para pruebas de PostgreSQL")
+        pytest.skip("TEST_DATABASE_URL no configurada para pruebas de PostgreSQL")
     return url
 
 
@@ -43,13 +42,48 @@ def _limpiar_tablas(database_url: str) -> None:
 
 
 @pytest.fixture
-def repo_pg(database_url: str) -> RepositorioCalendariosPostgres:
-    repo = RepositorioCalendariosPostgres(database_url)
-    _limpiar_tablas(database_url)
+def test_database_url() -> str:
+    return _obtener_test_database_url()
+
+
+@pytest.fixture
+def repo_pg(test_database_url: str) -> RepositorioCalendariosPostgres:
+    repo = RepositorioCalendariosPostgres(test_database_url)
+    _limpiar_tablas(test_database_url)
     repo.lecturas = 0
     repo.conflictos = 0
-    yield repo
-    _limpiar_tablas(database_url)
+    try:
+        yield repo
+    finally:
+        _limpiar_tablas(test_database_url)
+        repo.cerrar()
+
+
+@pytest.fixture(params=["memoria", "sqlite", "postgres"])
+def repo(request):
+    """Fixture parametrizada de contrato: valida Memoria, SQLite y PostgreSQL con los mismos tests."""
+    tipo = request.param
+    if tipo == "memoria":
+        yield RepositorioCalendariosMemoria()
+        return
+    if tipo == "sqlite":
+        instancia = RepositorioCalendariosSQLite()
+        try:
+            yield instancia
+        finally:
+            instancia._con.close()
+        return
+
+    url = _obtener_test_database_url()
+    instancia = RepositorioCalendariosPostgres(url)
+    _limpiar_tablas(url)
+    instancia.lecturas = 0
+    instancia.conflictos = 0
+    try:
+        yield instancia
+    finally:
+        _limpiar_tablas(url)
+        instancia.cerrar()
 
 
 def _construir_servicios_con_repo(calendarios) -> Servicios:
@@ -69,32 +103,30 @@ def _construir_servicios_con_repo(calendarios) -> Servicios:
     )
 
 
-def test_obtener_recurso_inexistente_devuelve_calendario_vacio_version_cero(repo_pg):
-    cal = repo_pg.obtener("S-101")
+def test_contrato_obtener_recurso_inexistente_devuelve_calendario_vacio_version_cero(repo):
+    cal = repo.obtener("S-101")
 
     assert isinstance(cal, CalendarioRecurso)
     assert cal.id_recurso == "S-101"
     assert cal.version == 0
     assert cal.reservas_activas() == ()
-    assert repo_pg.lecturas == 1
+    assert repo.lecturas == 1
 
 
-def test_guardar_y_obtener_reconstruye_reservas_y_bloqueos_entre_instancias(repo_pg, database_url):
+def test_contrato_guardar_y_obtener_reconstruye_reservas_y_bloqueos(repo):
     franja_1 = Franja(datetime(2027, 3, 2, 9, 0), 60)
     franja_2 = Franja(datetime(2027, 3, 2, 11, 0), 60)
     franja_bloqueo = Franja(datetime(2027, 3, 2, 14, 0), 60)
 
-    cal = repo_pg.obtener("S-101")
+    cal = repo.obtener("S-101")
     cal.reservar(ReservaRegular("R-001", "S-101", "unica", franja_1, "U1", False), RolEstudiante())
     cal.reservar(ReservaEquipoOficial("R-002", "S-101", "unica", franja_2, "U5", False), RolCapitan())
     cal.aplicar_bloqueo(franja_bloqueo)
 
-    repo_pg.guardar(cal)
+    repo.guardar(cal)
     assert cal.version == 1
 
-    otra_instancia = RepositorioCalendariosPostgres(database_url)
-    recuperado = otra_instancia.obtener("S-101")
-
+    recuperado = repo.obtener("S-101")
     assert recuperado.version == 1
     assert len(recuperado.reservas_activas()) == 2
     r1 = recuperado.obtener("R-001")
@@ -104,9 +136,9 @@ def test_guardar_y_obtener_reconstruye_reservas_y_bloqueos_entre_instancias(repo
     assert not recuperado.esta_libre(franja_bloqueo)
 
 
-def test_control_version_optimista_en_insercion_inicial_version_cero(repo_pg):
-    cal_a = repo_pg.obtener("S-102")
-    cal_b = repo_pg.obtener("S-102")
+def test_contrato_control_version_optimista_en_insercion_inicial_version_cero(repo):
+    cal_a = repo.obtener("S-102")
+    cal_b = repo.obtener("S-102")
 
     cal_a.reservar(
         ReservaRegular("R-A", "S-102", "unica", Franja(datetime(2027, 3, 2, 10, 0), 60), "U1"),
@@ -117,27 +149,28 @@ def test_control_version_optimista_en_insercion_inicial_version_cero(repo_pg):
         RolEstudiante(),
     )
 
-    repo_pg.guardar(cal_a)
+    repo.guardar(cal_a)
     assert cal_a.version == 1
 
     with pytest.raises(ConflictoDeVersionError):
-        repo_pg.guardar(cal_b)
+        repo.guardar(cal_b)
 
-    assert repo_pg.conflictos == 1
+    if hasattr(repo, "conflictos"):
+        assert repo.conflictos == 1
     with pytest.raises(KeyError):
-        repo_pg.recurso_de("R-B")
+        repo.recurso_de("R-B")
 
 
-def test_control_version_optimista_en_actualizacion_version_mayor_a_cero(repo_pg):
-    base = repo_pg.obtener("S-201")
+def test_contrato_control_version_optimista_en_actualizacion_version_mayor_a_cero(repo):
+    base = repo.obtener("S-201")
     base.reservar(
         ReservaRegular("R-BASE", "S-201", "unica", Franja(datetime(2027, 3, 2, 8, 0), 60), "U1"),
         RolEstudiante(),
     )
-    repo_pg.guardar(base)
+    repo.guardar(base)
 
-    lector_1 = repo_pg.obtener("S-201")
-    lector_2 = repo_pg.obtener("S-201")
+    lector_1 = repo.obtener("S-201")
+    lector_2 = repo.obtener("S-201")
     assert lector_1.version == 1 and lector_2.version == 1
 
     lector_1.reservar(
@@ -149,114 +182,124 @@ def test_control_version_optimista_en_actualizacion_version_mayor_a_cero(repo_pg
         RolEstudiante(),
     )
 
-    repo_pg.guardar(lector_1)
+    repo.guardar(lector_1)
     assert lector_1.version == 2
 
     with pytest.raises(ConflictoDeVersionError):
-        repo_pg.guardar(lector_2)
+        repo.guardar(lector_2)
 
-    assert repo_pg.conflictos == 1
-    actual = repo_pg.obtener("S-201")
+    if hasattr(repo, "conflictos"):
+        assert repo.conflictos == 1
+    actual = repo.obtener("S-201")
     assert actual.version == 2
     assert {r.id_reserva for r in actual.reservas_activas()} == {"R-BASE", "R-L1"}
 
 
-def test_recurso_de_resuelve_id_recurso_y_lanza_keyerror_si_no_existe(repo_pg):
-    cal_sala = repo_pg.obtener("S-101")
+def test_contrato_recurso_de_resuelve_id_recurso_y_lanza_keyerror_si_no_existe(repo):
+    cal_sala = repo.obtener("S-101")
     cal_sala.reservar(
         ReservaRegular("R-101", "S-101", "unica", Franja(datetime(2027, 3, 2, 9, 0), 60), "U1"),
         RolEstudiante(),
     )
-    repo_pg.guardar(cal_sala)
+    repo.guardar(cal_sala)
 
-    cal_tenis = repo_pg.obtener("CT")
+    cal_tenis = repo.obtener("CT")
     cal_tenis.reservar(
         ReservaRegular("R-TENIS", "CT", "unica", Franja(datetime(2027, 3, 2, 15, 0), 60), "U2", True),
         RolEstudiante(),
     )
-    repo_pg.guardar(cal_tenis)
+    repo.guardar(cal_tenis)
 
-    assert repo_pg.recurso_de("R-101") == "S-101"
-    assert repo_pg.recurso_de("R-TENIS") == "CT"
+    assert repo.recurso_de("R-101") == "S-101"
+    assert repo.recurso_de("R-TENIS") == "CT"
 
     with pytest.raises(KeyError):
-        repo_pg.recurso_de("R-NO-EXISTE")
+        repo.recurso_de("R-NO-EXISTE")
 
 
-def test_cancelacion_actualiza_estado_en_postgres_y_libera_franja(repo_pg):
+def test_contrato_cancelacion_actualiza_estado_y_libera_franja(repo):
     franja = Franja(datetime(2027, 3, 5, 16, 0), 60)
-    cal = repo_pg.obtener("S-101")
+    cal = repo.obtener("S-101")
     cal.reservar(ReservaRegular("R-CANC", "S-101", "unica", franja, "U1"), RolEstudiante())
-    repo_pg.guardar(cal)
+    repo.guardar(cal)
 
-    recargado = repo_pg.obtener("S-101")
+    recargado = repo.obtener("S-101")
     recargado.cancelar("R-CANC", datetime(2027, 3, 1, 10, 0))
-    repo_pg.guardar(recargado)
+    repo.guardar(recargado)
 
-    final = repo_pg.obtener("S-101")
+    final = repo.obtener("S-101")
     assert final.version == 2
     assert final.obtener("R-CANC").estado is EstadoReserva.CANCELADA
     assert final.esta_libre(franja)
-    assert repo_pg.recurso_de("R-CANC") == "S-101"
+    assert repo.recurso_de("R-CANC") == "S-101"
 
 
-def test_concurrencia_multihilo_dos_instancias_sobre_misma_franja(repo_pg, database_url):
-    instancia_1 = RepositorioCalendariosPostgres(database_url)
-    instancia_2 = RepositorioCalendariosPostgres(database_url)
-    instancia_1.latencia = 0.03
-    instancia_2.latencia = 0.03
+def test_contrato_limite_diario_con_casos_de_uso(repo):
+    servicios = _construir_servicios_con_repo(repo)
+    reservar = ReservarRecurso(servicios)
+    buscar = BuscarEspaciosDisponibles(servicios)
 
-    cu_1 = ReservarRecurso(_construir_servicios_con_repo(instancia_1))
-    cu_2 = ReservarRecurso(_construir_servicios_con_repo(instancia_2))
-    franja = Franja(datetime(2027, 3, 2, 16, 0), 60)
-
-    largada = threading.Barrier(2)
-    exitos = []
-    errores = []
-
-    def intentar(cu, usuario):
-        largada.wait()
+    confirmadas = []
+    rechazadas = 0
+    for hora in (8, 10, 12):
+        franja = Franja(datetime(2027, 3, 2, hora, 0), 60)
         try:
-            exitos.append(cu.ejecutar(usuario, "S-102", None, franja))
-        except RecursoNoDisponibleError as exc:
-            errores.append(exc)
+            vista = reservar.ejecutar("U4", "S-201", None, franja)
+            confirmadas.append((vista.id_recurso, vista.franja.inicio.hour, vista.estado.value))
+        except LimiteDiarioError:
+            rechazadas += 1
 
-    h1 = threading.Thread(target=intentar, args=(cu_1, "U1"))
-    h2 = threading.Thread(target=intentar, args=(cu_2, "U2"))
-    h1.start()
-    h2.start()
-    h1.join()
-    h2.join()
-
-    assert len(exitos) == 1
-    assert len(errores) == 1
-    assert (instancia_1.conflictos + instancia_2.conflictos) >= 1
+    libre_12 = buscar.ejecutar("S-201", Franja(datetime(2027, 3, 2, 12, 0), 60))
+    assert (confirmadas, rechazadas, libre_12, repo.obtener("S-201").version) == (
+        [("S-201", 8, "Activa"), ("S-201", 10, "Activa")],
+        1,
+        ["Sala 201"],
+        2,
+    )
 
 
-def test_paridad_limite_diario_entre_memoria_sqlite_y_postgres(repo_pg):
-    resultados = {}
-    for nombre, repo in (
-        ("memoria", RepositorioCalendariosMemoria()),
-        ("sqlite", RepositorioCalendariosSQLite()),
-        ("postgres", repo_pg),
+def test_postgres_persiste_entre_instancias_distintas(repo_pg, test_database_url):
+    franja = Franja(datetime(2027, 3, 2, 9, 0), 60)
+    cal = repo_pg.obtener("S-101")
+    cal.reservar(ReservaRegular("R-PG-1", "S-101", "unica", franja, "U1", False), RolEstudiante())
+    repo_pg.guardar(cal)
+
+    with RepositorioCalendariosPostgres(test_database_url) as otra_instancia:
+        recuperado = otra_instancia.obtener("S-101")
+        assert recuperado.version == 1
+        assert recuperado.obtener("R-PG-1").id_solicitante == "U1"
+
+
+def test_postgres_concurrencia_multihilo_dos_instancias_sobre_misma_franja(repo_pg, test_database_url):
+    with (
+        RepositorioCalendariosPostgres(test_database_url) as instancia_1,
+        RepositorioCalendariosPostgres(test_database_url) as instancia_2,
     ):
-        servicios = _construir_servicios_con_repo(repo)
-        reservar = ReservarRecurso(servicios)
-        buscar = BuscarEspaciosDisponibles(servicios)
+        instancia_1.latencia = 0.03
+        instancia_2.latencia = 0.03
 
-        confirmadas = []
-        rechazadas = 0
-        for hora in (8, 10, 12):
-            franja = Franja(datetime(2027, 3, 2, hora, 0), 60)
+        cu_1 = ReservarRecurso(_construir_servicios_con_repo(instancia_1))
+        cu_2 = ReservarRecurso(_construir_servicios_con_repo(instancia_2))
+        franja = Franja(datetime(2027, 3, 2, 16, 0), 60)
+
+        largada = threading.Barrier(2)
+        exitos = []
+        errores = []
+
+        def intentar(cu, usuario):
+            largada.wait()
             try:
-                vista = reservar.ejecutar("U4", "S-201", None, franja)
-                confirmadas.append((vista.id_recurso, vista.franja.inicio.hour, vista.estado.value))
-            except LimiteDiarioError:
-                rechazadas += 1
+                exitos.append(cu.ejecutar(usuario, "S-102", None, franja))
+            except RecursoNoDisponibleError as exc:
+                errores.append(exc)
 
-        libre_12 = buscar.ejecutar("S-201", Franja(datetime(2027, 3, 2, 12, 0), 60))
-        resultados[nombre] = (confirmadas, rechazadas, libre_12, repo.obtener("S-201").version)
+        h1 = threading.Thread(target=intentar, args=(cu_1, "U1"))
+        h2 = threading.Thread(target=intentar, args=(cu_2, "U2"))
+        h1.start()
+        h2.start()
+        h1.join()
+        h2.join()
 
-    assert resultados["postgres"] == resultados["memoria"]
-    assert resultados["postgres"] == resultados["sqlite"]
-    assert resultados["postgres"] == ([("S-201", 8, "Activa"), ("S-201", 10, "Activa")], 1, ["Sala 201"], 2)
+        assert len(exitos) == 1
+        assert len(errores) == 1
+        assert (instancia_1.conflictos + instancia_2.conflictos) >= 1

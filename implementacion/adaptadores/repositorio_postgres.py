@@ -3,8 +3,8 @@ import os
 import threading
 import time
 
-import psycopg
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from casos_de_uso.puertos import RepositorioCalendarios
 from dominio.calendario import CalendarioRecurso
@@ -58,25 +58,52 @@ def normalizar_database_url(database_url: str | None = None) -> str:
 class RepositorioCalendariosPostgres(RepositorioCalendarios):
     """Adaptador PostgreSQL del puerto RepositorioCalendarios.
 
-    Implementa control de concurrencia optimista mediante comparación atómica de versión
-    (INSERT ... ON CONFLICT DO NOTHING en versión 0 y UPDATE ... WHERE version = %s).
+    Usa un ConnectionPool compartido y control de concurrencia optimista mediante
+    comparación atómica de versión (INSERT ... ON CONFLICT DO NOTHING en versión 0
+    y UPDATE ... WHERE version = %s).
     """
 
-    def __init__(self, database_url: str | None = None):
-        self._database_url = normalizar_database_url(database_url)
+    def __init__(
+        self,
+        database_url: str | None = None,
+        *,
+        pool: ConnectionPool | None = None,
+        min_size: int = 1,
+        max_size: int = 5,
+    ):
+        self._database_url = normalizar_database_url(database_url) if pool is None else ""
+        self._pool_propio = pool is None
+        self._pool = (
+            pool
+            if pool is not None
+            else ConnectionPool(
+                conninfo=self._database_url,
+                min_size=min_size,
+                max_size=max_size,
+                open=True,
+            )
+        )
         self._candado = threading.Lock()
         self.lecturas = 0
         self.conflictos = 0
         self.latencia = 0.0
         self._inicializar_esquema()
 
-    def _conectar(self) -> psycopg.Connection:
-        return psycopg.connect(self._database_url)
+    def cerrar(self) -> None:
+        if self._pool_propio:
+            self._pool.close()
+
+    def __enter__(self) -> "RepositorioCalendariosPostgres":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.cerrar()
 
     def _inicializar_esquema(self) -> None:
-        with self._conectar() as con:
-            for sentencia in DDL_ESQUEMA_CALENDARIOS:
-                con.execute(sentencia)
+        with self._pool.connection() as con:
+            with con.transaction():
+                for sentencia in DDL_ESQUEMA_CALENDARIOS:
+                    con.execute(sentencia)
 
     def _aplicar_latencia(self) -> None:
         if self.latencia > 0:
@@ -86,7 +113,7 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         self._aplicar_latencia()
         with self._candado:
             self.lecturas += 1
-        with self._conectar() as con:
+        with self._pool.connection() as con:
             fila = con.execute(SQL_OBTENER_CALENDARIO, (id_recurso,)).fetchone()
         if not fila:
             return CalendarioRecurso(id_recurso)
@@ -100,7 +127,7 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         nueva_version = calendario.version + 1
         datos["version"] = nueva_version
 
-        with self._conectar() as con:
+        with self._pool.connection() as con:
             with con.transaction():
                 if calendario.version == 0:
                     cur = con.execute(
@@ -128,7 +155,7 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         calendario.version = nueva_version
 
     def recurso_de(self, id_reserva: str) -> str:
-        with self._conectar() as con:
+        with self._pool.connection() as con:
             fila = con.execute(SQL_OBTENER_RECURSO_DE_RESERVA, (id_reserva,)).fetchone()
         if not fila:
             raise KeyError(f"No existe la reserva {id_reserva}")
