@@ -8,9 +8,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-
 from adaptadores import salud_contenedor
+from fastapi.testclient import TestClient
 
 RAIZ = Path(__file__).resolve().parents[1]
 DOCKERFILE = (RAIZ / "Dockerfile").read_text(encoding="utf-8")
@@ -87,7 +86,7 @@ class _ApiFalsa(BaseHTTPRequestHandler):
     codigo = 200
     cuerpo: bytes = b"{}"
 
-    def do_GET(self):  # noqa: N802 - nombre exigido por BaseHTTPRequestHandler
+    def do_GET(self):
         self.send_response(self.codigo)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
