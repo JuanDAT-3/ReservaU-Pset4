@@ -1,0 +1,162 @@
+import json
+import os
+import threading
+import time
+
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from casos_de_uso.puertos import RepositorioCalendarios
+from dominio.calendario import CalendarioRecurso
+from dominio.errores import ConflictoDeVersionError
+
+DDL_ESQUEMA_CALENDARIOS = (
+    """
+    CREATE TABLE IF NOT EXISTS calendarios (
+        id_recurso TEXT PRIMARY KEY,
+        version INTEGER NOT NULL,
+        datos JSONB NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS reservas (
+        id_reserva TEXT PRIMARY KEY,
+        id_recurso TEXT NOT NULL REFERENCES calendarios(id_recurso) ON DELETE CASCADE,
+        fecha TEXT NOT NULL,
+        id_solicitante TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_reservas_id_recurso ON reservas (id_recurso)",
+)
+
+SQL_OBTENER_CALENDARIO = "SELECT datos FROM calendarios WHERE id_recurso = %s"
+SQL_INSERTAR_CALENDARIO_V0 = (
+    "INSERT INTO calendarios (id_recurso, version, datos) "
+    "VALUES (%s, %s, %s) ON CONFLICT (id_recurso) DO NOTHING"
+)
+SQL_ACTUALIZAR_CALENDARIO = (
+    "UPDATE calendarios SET version = %s, datos = %s "
+    "WHERE id_recurso = %s AND version = %s"
+)
+SQL_REGISTRAR_RESERVA = (
+    "INSERT INTO reservas (id_reserva, id_recurso, fecha, id_solicitante) "
+    "VALUES (%s, %s, %s, %s) ON CONFLICT (id_reserva) DO NOTHING"
+)
+SQL_OBTENER_RECURSO_DE_RESERVA = "SELECT id_recurso FROM reservas WHERE id_reserva = %s"
+
+
+def normalizar_database_url(database_url: str | None = None) -> str:
+    """Resuelve y normaliza DATABASE_URL (incluyendo esquemas postgres:// de Render)."""
+    url = (database_url or os.getenv("DATABASE_URL", "")).strip()
+    if not url:
+        raise ValueError("Se requiere DATABASE_URL para conectar con PostgreSQL")
+    if url.startswith("postgres://"):
+        return "postgresql://" + url[len("postgres://") :]
+    return url
+
+
+class RepositorioCalendariosPostgres(RepositorioCalendarios):
+    """Adaptador PostgreSQL del puerto RepositorioCalendarios.
+
+    Usa un ConnectionPool compartido y control de concurrencia optimista mediante
+    comparación atómica de versión (INSERT ... ON CONFLICT DO NOTHING en versión 0
+    y UPDATE ... WHERE version = %s).
+    """
+
+    def __init__(
+        self,
+        database_url: str | None = None,
+        *,
+        pool: ConnectionPool | None = None,
+        min_size: int = 1,
+        max_size: int = 5,
+    ):
+        self._database_url = normalizar_database_url(database_url) if pool is None else ""
+        self._pool_propio = pool is None
+        self._pool = (
+            pool
+            if pool is not None
+            else ConnectionPool(
+                conninfo=self._database_url,
+                min_size=min_size,
+                max_size=max_size,
+                open=True,
+            )
+        )
+        self._candado = threading.Lock()
+        self.lecturas = 0
+        self.conflictos = 0
+        self.latencia = 0.0
+        self._inicializar_esquema()
+
+    def cerrar(self) -> None:
+        if self._pool_propio:
+            self._pool.close()
+
+    def __enter__(self) -> "RepositorioCalendariosPostgres":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.cerrar()
+
+    def _inicializar_esquema(self) -> None:
+        with self._pool.connection() as con:
+            with con.transaction():
+                for sentencia in DDL_ESQUEMA_CALENDARIOS:
+                    con.execute(sentencia)
+
+    def _aplicar_latencia(self) -> None:
+        if self.latencia > 0:
+            time.sleep(self.latencia)
+
+    def obtener(self, id_recurso: str) -> CalendarioRecurso:
+        self._aplicar_latencia()
+        with self._candado:
+            self.lecturas += 1
+        with self._pool.connection() as con:
+            fila = con.execute(SQL_OBTENER_CALENDARIO, (id_recurso,)).fetchone()
+        if not fila:
+            return CalendarioRecurso(id_recurso)
+        crudo = fila[0]
+        datos = crudo if isinstance(crudo, dict) else json.loads(crudo)
+        return CalendarioRecurso.desde_dict(datos)
+
+    def guardar(self, calendario: CalendarioRecurso) -> None:
+        self._aplicar_latencia()
+        datos = calendario.a_dict()
+        nueva_version = calendario.version + 1
+        datos["version"] = nueva_version
+
+        with self._pool.connection() as con:
+            with con.transaction():
+                if calendario.version == 0:
+                    cur = con.execute(
+                        SQL_INSERTAR_CALENDARIO_V0,
+                        (calendario.id_recurso, nueva_version, Jsonb(datos)),
+                    )
+                else:
+                    cur = con.execute(
+                        SQL_ACTUALIZAR_CALENDARIO,
+                        (nueva_version, Jsonb(datos), calendario.id_recurso, calendario.version),
+                    )
+                if cur.rowcount != 1:
+                    with self._candado:
+                        self.conflictos += 1
+                    raise ConflictoDeVersionError(calendario.id_recurso)
+
+                filas_reservas = [
+                    (r["id"], calendario.id_recurso, r["inicio"][:10], r["solicitante"])
+                    for r in datos["reservas"]
+                ]
+                if filas_reservas:
+                    with con.cursor() as cur_lote:
+                        cur_lote.executemany(SQL_REGISTRAR_RESERVA, filas_reservas)
+
+        calendario.version = nueva_version
+
+    def recurso_de(self, id_reserva: str) -> str:
+        with self._pool.connection() as con:
+            fila = con.execute(SQL_OBTENER_RECURSO_DE_RESERVA, (id_reserva,)).fetchone()
+        if not fila:
+            raise KeyError(f"No existe la reserva {id_reserva}")
+        return fila[0]
