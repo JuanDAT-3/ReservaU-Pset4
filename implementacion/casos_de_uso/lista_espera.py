@@ -1,9 +1,15 @@
-from casos_de_uso.reservas import ReservarRecurso
-from casos_de_uso.servicios import Servicios
-from dominio.errores import LimiteDiarioError, OfertaNoVigenteError, ReglaDeNegocioError, SolicitanteSuspendidoError
+from dominio.errores import (
+    LimiteDiarioError,
+    OfertaNoVigenteError,
+    ReglaDeNegocioError,
+    SolicitanteSuspendidoError,
+)
 from dominio.eventos import LIBERADA, OCUPADA, EventoCalendario, ObservadorCalendario
 from dominio.franja import Franja
 from dominio.lista_espera import ListaEspera
+
+from casos_de_uso.reservas import ReservarRecurso
+from casos_de_uso.servicios import Servicios
 
 
 def ofrecer_al_siguiente(s: Servicios, lista: ListaEspera, ahora) -> None:

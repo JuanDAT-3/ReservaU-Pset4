@@ -100,7 +100,7 @@ def escenario_5():
     for _ in range(50):
         http(s, "GET", "/v2/disponibilidad", consulta, mostrar=False)
     s.traza.silencio = False
-    print(f"  50 consultas de disponibilidad de la Biblioteca (18:00-19:00)")
+    print("  50 consultas de disponibilidad de la Biblioteca (18:00-19:00)")
     print(f"  Lecturas al repositorio: {s.calendarios.lecturas - lecturas_antes} (una por sala/proyector en la primera consulta)")
     print(f"  Aciertos de caché: {s.cache.aciertos}, fallos: {s.cache.fallos}")
     print("\nCarla reserva la Sala 201 (la decisión se toma con el repositorio, no con la caché):")
@@ -243,7 +243,7 @@ def escenario_12():
     for resp in r:
         print(f"  <- {resp.codigo} {json.dumps(resp.cuerpo, ensure_ascii=False)}  ({resp.instancia})")
     print(f"  Confirmadas: {sum(x.codigo == 201 for x in r)}, rechazadas: {sum(x.codigo == 409 for x in r)}")
-    print(f"  Las dos leyeron la versión 0; la segunda en guardar recibió un conflicto de versión, recargó y vio la franja ocupada")
+    print("  Las dos leyeron la versión 0; la segunda en guardar recibió un conflicto de versión, recargó y vio la franja ocupada")
     print("\nDiego pide 3 reservas de la Sala 201 en el mismo instante desde dos teléfonos:")
     pedidos = [({"usuario": "U4", "recurso": "S-201", "fecha": DIA, "inicio": h, "duracion_min": 60}, f"e12-{h}")
                for h in ("08:00", "10:00", "12:00")]
