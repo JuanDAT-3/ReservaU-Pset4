@@ -34,6 +34,7 @@ class ApiFalsa:
         return respuesta
 
     def cliente(self, **opciones) -> ClienteReservaU:
+        opciones.setdefault("esperar", no_esperar)
         return ClienteReservaU("http://api.prueba", transporte=httpx.MockTransport(self), **opciones)
 
     @property
@@ -50,6 +51,10 @@ def responde(codigo: int, cuerpo) -> httpx.Response:
 
 def respuesta_perdida() -> httpx.ReadTimeout:
     return httpx.ReadTimeout("la respuesta se perdió en la red")
+
+
+def no_esperar(segundos: float) -> None:
+    """Las pruebas no esperan de verdad entre reintentos: las que miden la espera pasan su propio `esperar`."""
 
 
 # --- Buscar --------------------------------------------------------------------------------------------------------
@@ -275,7 +280,7 @@ def test_por_defecto_la_espera_es_de_verdad(monkeypatch):
     monkeypatch.setattr(modulo_cliente.time, "sleep", esperas.append)
     api = ApiFalsa(respuesta_perdida(), responde(200, {"libres": []}))
 
-    api.cliente().buscar("S-101", "2027-03-02", "10:00", 60)
+    api.cliente(esperar=None).buscar("S-101", "2027-03-02", "10:00", 60)
 
     assert esperas == [0.5]
 
