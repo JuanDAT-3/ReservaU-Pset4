@@ -91,7 +91,8 @@ def test_idempotencia_reservas_misma_clave_misma_respuesta(cliente, sistema):
     primera = cliente.post("/v2/reservas", json=cuerpo, headers=cabeceras)
     segunda = cliente.post("/v2/reservas", json=cuerpo, headers=cabeceras)
     assert primera.status_code == segunda.status_code == 201
-    assert primera.json() == segunda.json()
+    assert primera.json() == {k: v for k, v in segunda.json().items() if k != "repetida"}
+    assert segunda.json()["repetida"] is True
     calendario = sistema.calendarios.obtener("S-102")
     assert len(calendario.a_dict()["reservas"]) == 1
 
@@ -113,7 +114,8 @@ def test_idempotencia_pagos_evitan_cobro_duplicado(cliente, sistema):
     primera = cliente.post("/v2/pagos", json=pago, headers=cab)
     segunda = cliente.post("/v2/pagos", json=pago, headers=cab)
     assert primera.status_code == segunda.status_code == 201
-    assert primera.json() == segunda.json()
+    assert primera.json() == {k: v for k, v in segunda.json().items() if k != "repetida"}
+    assert segunda.json()["repetida"] is True
     assert sistema.pasarela.cargos_de("U1") == 1
     cambio = dict(pago, monto_centavos=600)
     assert cliente.post("/v2/pagos", json=cambio, headers=cab).status_code == 422
@@ -186,7 +188,8 @@ def test_dos_apps_comparten_idempotencia_si_comparten_almacen(sistema):
         primera = a.post("/v2/reservas", json=reserva_v2(), headers=cab)
         repetida = b.post("/v2/reservas", json=reserva_v2(), headers=cab)
     assert primera.status_code == repetida.status_code == 201
-    assert primera.json() == repetida.json()
+    assert primera.json() == {k: v for k, v in repetida.json().items() if k != "repetida"}
+    assert repetida.json()["repetida"] is True
     assert len(sistema.calendarios.obtener("S-102").a_dict()["reservas"]) == 1
 
 
@@ -199,15 +202,40 @@ def test_pago_monto_erroneo_no_genera_cargo(cliente, sistema):
     assert sistema.pasarela.cargos_de("U1") == 0
 
 
-def test_v2_no_trunca_duracion_decimal(cliente):
+
+def test_rechaza_duracion_decimal_en_post_y_get(cliente):
     respuesta = cliente.post("/v2/reservas", json=reserva_v2(duracion=60.9))
     assert respuesta.status_code == 400, respuesta.text
     assert "duracion_min" in respuesta.json()["error"]
 
     consulta = cliente.get("/v2/disponibilidad", params={
-        "espacio": "BIB",
-        "fecha": "2027-03-10",
-        "inicio": "18:30",
-        "duracion_min": "60.9"
+        "espacio": "BIB", "fecha": "2027-03-10",
+        "inicio": "18:30", "duracion_min": "60.9",
     })
     assert consulta.status_code == 400, consulta.text
+    assert "duracion_min" in consulta.json()["error"]
+
+
+def test_rechaza_flotantes_booleanos_y_nulos_sin_truncarlos(cliente):
+    for hora in (18.9, True, False, None, "18.0"):
+        respuesta = cliente.post("/v1/reservas", json=reserva_v1(hora=hora))
+        assert respuesta.status_code == 400, (hora, respuesta.text)
+        assert "hora" in respuesta.json()["error"]
+
+    for minutos in (60.9, True, False, None, "60.9", "٦٠"):
+        respuesta = cliente.post("/v2/reservas", json=reserva_v2(duracion=minutos))
+        assert respuesta.status_code == 400, (minutos, respuesta.text)
+        assert "duracion_min" in respuesta.json()["error"]
+
+
+def test_consultas_validas_permiten_enteros_como_texto(cliente):
+    para_v1 = {"espacio": "N", "fecha": "2027-03-10", "hora": "18"}
+    para_v2 = {"espacio": "BIB", "fecha": "2027-03-10", "inicio": "18:30", "duracion_min": "60"}
+    assert cliente.get("/v1/disponibilidad", params=para_v1).status_code == 200
+    assert cliente.get("/v2/disponibilidad", params=para_v2).status_code == 200
+
+
+def test_respuesta_rechazada_no_crea_reserva(cliente, sistema):
+    respuesta = cliente.post("/v2/reservas", json=reserva_v2(duracion=True))
+    assert respuesta.status_code == 400
+    assert len(sistema.calendarios.obtener("S-102").a_dict()["reservas"]) == 0

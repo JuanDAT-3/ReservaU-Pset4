@@ -55,17 +55,21 @@ class Campos(dict):
         raise ValorInvalidoError(f"Falta el campo: {campo}")
 
 
+def _entero_estricto(valor: Any, campo: str) -> int:
+    """Acepta enteros JSON y dígitos ASCII de consultas; nunca trunca floats o booleanos."""
+    if type(valor) is int:
+        return valor
+    if isinstance(valor, str) and valor.isascii() and valor.isdecimal():
+        return int(valor)
+    raise ValorInvalidoError(f"{campo} debe ser un número entero")
+
+
 def _franja(version: str, datos: Campos) -> Franja:
     fecha = date.fromisoformat(datos["fecha"])
     if version == "v1":
-        return Franja(datetime.combine(fecha, time(int(datos["hora"]))), 60)
-    duracion = datos["duracion_min"]
-    if type(duracion) is int:
-        minutos = duracion
-    elif isinstance(duracion, str) and duracion.isdecimal():
-        minutos = int(duracion)
-    else:
-        raise ValorInvalidoError("duracion_min debe ser un número entero")
+        hora = _entero_estricto(datos["hora"], "hora")
+        return Franja(datetime.combine(fecha, time(hora)), 60)
+    minutos = _entero_estricto(datos["duracion_min"], "duracion_min")
     return Franja(datetime.combine(fecha, time.fromisoformat(datos["inicio"])), minutos)
 
 
@@ -149,7 +153,8 @@ def crear_app(
         if estado == "en_proceso":
             return 409, {"error": "La solicitud con esa clave todavía se está procesando"}
         if estado == "repetida":
-            return respuesta_anterior["codigo"], respuesta_anterior["cuerpo"]
+            # La web distingue la respuesta recuperada de una operación nueva.
+            return respuesta_anterior["codigo"], dict(respuesta_anterior["cuerpo"], repetida=True)
         codigo, cuerpo = ejecutar_seguro(operacion)
         if codigo >= 500:
             almacen.liberar(clave)
