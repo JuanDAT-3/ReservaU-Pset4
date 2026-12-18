@@ -102,3 +102,14 @@ def test_sucesora_v2_solo_aplica_a_rutas_v1():
     assert cabeceras_http.sucesora_v2("/v2/reservas") is None
     assert cabeceras_http.sucesora_v2("/v1") is None
     assert cabeceras_http.sucesora_v2("/health") is None
+
+
+def test_el_logger_de_la_api_emite_info_aunque_uvicorn_no_lo_configure(sistema):
+    from adaptadores.api import crear_app
+
+    logger = logging.getLogger("reservau.api")
+    crear_app(sistema=sistema)
+    crear_app(sistema=sistema)
+    manejadores = [h for h in logger.handlers if getattr(h, "name", "") == cabeceras_http.MANEJADOR]
+    assert len(manejadores) == 1, "debe instalarse un solo manejador aunque se creen varias apps"
+    assert logger.isEnabledFor(logging.INFO)

@@ -20,7 +20,19 @@ from fastapi import FastAPI, Request
 CABECERA_REQUEST_ID = "X-Request-ID"
 REQUEST_ID_VALIDO = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
+MANEJADOR = "reservau-api-stderr"
+
 registro = logging.getLogger("reservau.api")
+
+
+def configurar_registro() -> None:
+    """Emite el log de la API por stderr: Uvicorn solo configura sus propios loggers."""
+    registro.setLevel(logging.INFO)
+    if not any(getattr(h, "name", "") == MANEJADOR for h in registro.handlers):
+        manejador = logging.StreamHandler()
+        manejador.set_name(MANEJADOR)
+        manejador.setFormatter(logging.Formatter("%(levelname)s:     %(name)s %(message)s"))
+        registro.addHandler(manejador)
 
 
 def request_id_de(valor: str | None) -> str:
@@ -39,6 +51,7 @@ def sucesora_v2(ruta: str) -> str | None:
 
 def instalar_cabeceras(aplicacion: FastAPI) -> None:
     """Registra el middleware de cabeceras transversales en la aplicación."""
+    configurar_registro()
 
     @aplicacion.middleware("http")
     async def cabeceras_transversales(request: Request, siguiente):
