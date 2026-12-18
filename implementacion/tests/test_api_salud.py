@@ -1,5 +1,8 @@
 """Pruebas de entrada FastAPI y endpoint de salud."""
 
+from fixtures_api import cliente as cliente, sistema as sistema
+
+
 from fastapi.testclient import TestClient
 from adaptadores.api import crear_app
 
