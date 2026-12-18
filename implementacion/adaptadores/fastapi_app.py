@@ -59,7 +59,14 @@ def _franja(version: str, datos: Campos) -> Franja:
     fecha = date.fromisoformat(datos["fecha"])
     if version == "v1":
         return Franja(datetime.combine(fecha, time(int(datos["hora"]))), 60)
-    return Franja(datetime.combine(fecha, time.fromisoformat(datos["inicio"])), int(datos["duracion_min"]))
+    duracion = datos["duracion_min"]
+    if type(duracion) is int:
+        minutos = duracion
+    elif isinstance(duracion, str) and duracion.isdecimal():
+        minutos = int(duracion)
+    else:
+        raise ValorInvalidoError("duracion_min debe ser un número entero")
+    return Franja(datetime.combine(fecha, time.fromisoformat(datos["inicio"])), minutos)
 
 
 def _vista_reserva(vista, version: str) -> dict[str, Any]:

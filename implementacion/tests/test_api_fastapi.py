@@ -197,3 +197,17 @@ def test_pago_monto_erroneo_no_genera_cargo(cliente, sistema):
     respuesta = cliente.post("/v2/pagos", json=pago, headers={"Idempotency-Key": "pago-invalido"})
     assert respuesta.status_code == 400
     assert sistema.pasarela.cargos_de("U1") == 0
+
+
+def test_v2_no_trunca_duracion_decimal(cliente):
+    respuesta = cliente.post("/v2/reservas", json=reserva_v2(duracion=60.9))
+    assert respuesta.status_code == 400, respuesta.text
+    assert "duracion_min" in respuesta.json()["error"]
+
+    consulta = cliente.get("/v2/disponibilidad", params={
+        "espacio": "BIB",
+        "fecha": "2027-03-10",
+        "inicio": "18:30",
+        "duracion_min": "60.9"
+    })
+    assert consulta.status_code == 400, consulta.text
