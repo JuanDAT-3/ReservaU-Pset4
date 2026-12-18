@@ -1,0 +1,5 @@
+# Dependencias de la Actividad 1 de PSet 4; integrar al requirements general del grupo.
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+httpx>=0.27,<1
+pytest>=8,<10
