@@ -1,0 +1,41 @@
+# Base de Render.
+## Base de datos
+databases:
+  - name: reservau-db
+    plan: free
+    databaseName: reservau
+    user: reservau
+
+#Servicio api
+services:
+  - type: web
+    name: reservau-api
+    runtime: image
+    plan: free
+    image:
+      url: ghcr.io/juandat-3/reservau-api:latest
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: ENTORNO
+        value: produccion
+      - key: DATABASE_URL
+        fromDatabase:
+          name: reservau-db
+          property: connectionString
+
+#Servicio web
+  - type: web
+    name: reservau-web
+    runtime: image
+    plan: free
+    image:
+      url: ghcr.io/juandat-3/reservau-web:latest
+    envVars:
+      - key: PORT
+        value: "8501"
+      - key: ENTORNO
+        value: produccion
+      - key: API_URL
+        value: https://reservau-api.onrender.com
