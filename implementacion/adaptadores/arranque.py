@@ -1,22 +1,52 @@
 from dataclasses import dataclass
 from datetime import datetime, time
 
+from casos_de_uso.lista_espera import (
+    AceptarOferta,
+    GestorListaEspera,
+    UnirseListaEspera,
+    VencerOfertas,
+)
+from casos_de_uso.pagos import ServicioGarantias
+from casos_de_uso.reservas import (
+    BuscarEspaciosDisponibles,
+    CancelarReserva,
+    PagarGarantia,
+    ReservarRecurso,
+)
+from casos_de_uso.servicios import Servicios
+from dominio.configuracion import ConfiguracionReglas
+from dominio.espacios import (
+    Cancha,
+    CanchaDivisible,
+    Edificio,
+    Equipo,
+    Piso,
+    Proyector,
+    Sala,
+    Sede,
+)
+from dominio.eventos import LIBERADA, OCUPADA
+from dominio.solicitante import RolAdministrador, RolCapitan, RolEstudiante, Solicitante
+
 from adaptadores.api import ApiReservaU, BalanceadorDeCarga, RedSimulada
 from adaptadores.basicos import AlmacenCompartido, RelojSimulado, TrazadorConsola
 from adaptadores.cache import CacheDisponibilidadMemoria, InvalidadorCache
-from adaptadores.mensajeria import (ColaEnMemoria, NotificadorCorreoInstitucional, NotificadorMensajeTexto,
-                                    PasarelaPagosSimulada, TrabajadorNotificaciones, TrabajadorPagos)
+from adaptadores.mensajeria import (
+    ColaEnMemoria,
+    NotificadorCorreoInstitucional,
+    NotificadorMensajeTexto,
+    PasarelaPagosSimulada,
+    TrabajadorNotificaciones,
+    TrabajadorPagos,
+)
 from adaptadores.repositorio_sqlite import RepositorioCalendariosSQLite
-from adaptadores.repositorios_memoria import (RepositorioCalendariosMemoria, RepositorioGarantiasMemoria,
-                                              RepositorioListasMemoria, RepositorioSolicitantesMemoria)
-from casos_de_uso.lista_espera import AceptarOferta, GestorListaEspera, UnirseListaEspera, VencerOfertas
-from casos_de_uso.pagos import ServicioGarantias
-from casos_de_uso.reservas import BuscarEspaciosDisponibles, CancelarReserva, PagarGarantia, ReservarRecurso
-from casos_de_uso.servicios import Servicios
-from dominio.configuracion import ConfiguracionReglas
-from dominio.espacios import CanchaDivisible, Cancha, Edificio, Equipo, Piso, Proyector, Sala, Sede
-from dominio.eventos import LIBERADA, OCUPADA
-from dominio.solicitante import RolAdministrador, RolCapitan, RolEstudiante, Solicitante
+from adaptadores.repositorios_memoria import (
+    RepositorioCalendariosMemoria,
+    RepositorioGarantiasMemoria,
+    RepositorioListasMemoria,
+    RepositorioSolicitantesMemoria,
+)
 
 
 def construir_campus() -> list[Sede]:

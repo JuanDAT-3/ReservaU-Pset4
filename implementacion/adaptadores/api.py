@@ -1,13 +1,22 @@
 import hashlib
 import json
+import logging
 import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
-from dominio.errores import (ConflictoDeVersionError, HorarioNoPermitidoError, LimiteDiarioError,
-                             OfertaNoVigenteError, OperacionNoAutorizadaError, RecursoNoDisponibleError,
-                             ReglaDeNegocioError, ReservaNoActivaError, SolicitanteSuspendidoError,
-                             ValorInvalidoError)
+from dominio.errores import (
+    ConflictoDeVersionError,
+    HorarioNoPermitidoError,
+    LimiteDiarioError,
+    OfertaNoVigenteError,
+    OperacionNoAutorizadaError,
+    RecursoNoDisponibleError,
+    ReglaDeNegocioError,
+    ReservaNoActivaError,
+    SolicitanteSuspendidoError,
+    ValorInvalidoError,
+)
 from dominio.franja import Franja
 
 
@@ -112,8 +121,9 @@ class ApiReservaU:
         except tuple(e for e, _ in ERRORES) as e:
             codigo = next(c for tipo, c in ERRORES if isinstance(e, tipo))
             return Respuesta(codigo, {"error": str(e).strip("'")}, self.nombre)
-        except Exception as e:
-            return Respuesta(500, {"error": f"Error interno: {e}"}, self.nombre)
+        except Exception:
+            logging.getLogger(__name__).exception("Error inesperado al procesar la solicitud")
+            return Respuesta(500, {"error": "Error interno del servidor"}, self.nombre)
 
     @staticmethod
     def _franja_v1(c: dict) -> Franja:
