@@ -80,7 +80,7 @@ def barra_lateral(cliente: api.ClienteReservaU) -> str:
     st.sidebar.caption("Sin autenticación: cada solicitud se envía a nombre del usuario elegido.")
     salud = estado_de_la_api(cliente.url_base)
     if salud:
-        st.sidebar.caption(f"API {salud.get('entorno', '?')} · versión {str(salud.get('sha', '?'))[:7]}")
+        st.sidebar.caption(f"API {salud.get('entorno', '?')} · versión {str(salud.get('commit', '?'))[:7]}")
     else:
         st.sidebar.warning("La API no responde en este momento.")
     return usuario
