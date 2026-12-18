@@ -7,12 +7,9 @@ sigue exclusivamente en el dominio y en los casos de uso del PSet 3.
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from datetime import date, datetime, time
-from typing import Any, Callable
-
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
+from typing import Any
 
 from dominio.errores import (
     ConflictoDeVersionError,
@@ -27,7 +24,9 @@ from dominio.errores import (
     ValorInvalidoError,
 )
 from dominio.franja import Franja
-
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 # La API conserva los códigos que ya usaba la implementación de ReservaU.
 ERRORES_HTTP = (
@@ -135,7 +134,7 @@ def crear_app(
     def ejecutar_seguro(operacion: Callable[[], tuple[int, dict]]) -> tuple[int, dict]:
         try:
             return operacion()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - toda falla inesperada se traduce a HTTP 500 sin trazas
             return _interpretar_excepcion(exc)
 
     def ejecutar_con_idempotencia(

@@ -1,10 +1,7 @@
 """Pruebas de contratos /v1, /v2, errores e idempotencia."""
 
-from fixtures_api import cliente as cliente, sistema as sistema
-
-
-from fastapi.testclient import TestClient
 from adaptadores.api import crear_app
+from fastapi.testclient import TestClient
 
 
 def reserva_v2(usuario="U1", recurso="S-102", inicio="18:00", fecha="2027-03-10", duracion=60):
