@@ -3,11 +3,13 @@ import threading
 
 import psycopg
 import pytest
-
 from adaptadores.api import Solicitud
 from adaptadores.arranque import construir_sistema
 from adaptadores.basicos import AlmacenCompartido
-from adaptadores.repositorio_postgres import AlmacenPostgres, RepositorioCalendariosPostgres
+from adaptadores.repositorio_postgres import (
+    AlmacenPostgres,
+    RepositorioCalendariosPostgres,
+)
 from adaptadores.repositorios_memoria import RepositorioCalendariosMemoria
 
 

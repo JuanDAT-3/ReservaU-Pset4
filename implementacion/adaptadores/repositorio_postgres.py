@@ -2,13 +2,13 @@ import json
 import os
 import threading
 import time
-
-from psycopg.types.json import Jsonb
-from psycopg_pool import ConnectionPool
+from typing import Self
 
 from casos_de_uso.puertos import GeneradorIds, RepositorioCalendarios
 from dominio.calendario import CalendarioRecurso
 from dominio.errores import ConflictoDeVersionError
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 DDL_ESQUEMA_CALENDARIOS = (
     """
@@ -93,17 +93,16 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         if self._pool_propio:
             self._pool.close()
 
-    def __enter__(self) -> "RepositorioCalendariosPostgres":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self.cerrar()
 
     def _inicializar_esquema(self) -> None:
-        with self._pool.connection() as con:
-            with con.transaction():
-                for sentencia in DDL_ESQUEMA_CALENDARIOS:
-                    con.execute(sentencia)
+        with self._pool.connection() as con, con.transaction():
+            for sentencia in DDL_ESQUEMA_CALENDARIOS:
+                con.execute(sentencia)
 
     def _aplicar_latencia(self) -> None:
         if self.latencia > 0:
@@ -127,30 +126,29 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         nueva_version = calendario.version + 1
         datos["version"] = nueva_version
 
-        with self._pool.connection() as con:
-            with con.transaction():
-                if calendario.version == 0:
-                    cur = con.execute(
-                        SQL_INSERTAR_CALENDARIO_V0,
-                        (calendario.id_recurso, nueva_version, Jsonb(datos)),
-                    )
-                else:
-                    cur = con.execute(
-                        SQL_ACTUALIZAR_CALENDARIO,
-                        (nueva_version, Jsonb(datos), calendario.id_recurso, calendario.version),
-                    )
-                if cur.rowcount != 1:
-                    with self._candado:
-                        self.conflictos += 1
-                    raise ConflictoDeVersionError(calendario.id_recurso)
+        with self._pool.connection() as con, con.transaction():
+            if calendario.version == 0:
+                cur = con.execute(
+                    SQL_INSERTAR_CALENDARIO_V0,
+                    (calendario.id_recurso, nueva_version, Jsonb(datos)),
+                )
+            else:
+                cur = con.execute(
+                    SQL_ACTUALIZAR_CALENDARIO,
+                    (nueva_version, Jsonb(datos), calendario.id_recurso, calendario.version),
+                )
+            if cur.rowcount != 1:
+                with self._candado:
+                    self.conflictos += 1
+                raise ConflictoDeVersionError(calendario.id_recurso)
 
-                filas_reservas = [
-                    (r["id"], calendario.id_recurso, r["inicio"][:10], r["solicitante"])
-                    for r in datos["reservas"]
-                ]
-                if filas_reservas:
-                    with con.cursor() as cur_lote:
-                        cur_lote.executemany(SQL_REGISTRAR_RESERVA, filas_reservas)
+            filas_reservas = [
+                (r["id"], calendario.id_recurso, r["inicio"][:10], r["solicitante"])
+                for r in datos["reservas"]
+            ]
+            if filas_reservas:
+                with con.cursor() as cur_lote:
+                    cur_lote.executemany(SQL_REGISTRAR_RESERVA, filas_reservas)
 
         calendario.version = nueva_version
 
@@ -219,34 +217,31 @@ class AlmacenPostgres(GeneradorIds):
         self._inicializar_esquema()
 
     def _inicializar_esquema(self) -> None:
-        with self._pool.connection() as con:
-            with con.transaction():
-                for sentencia in DDL_ESQUEMA_ALMACEN:
-                    con.execute(sentencia)
+        with self._pool.connection() as con, con.transaction():
+            for sentencia in DDL_ESQUEMA_ALMACEN:
+                con.execute(sentencia)
 
     def cerrar(self) -> None:
         if self._pool_propio:
             self._pool.close()
 
-    def __enter__(self) -> "AlmacenPostgres":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self.cerrar()
 
     def siguiente(self, prefijo: str) -> str:
-        with self._pool.connection() as con:
-            with con.transaction():
-                valor = con.execute(SQL_SIGUIENTE_CONTADOR, (prefijo,)).fetchone()[0]
+        with self._pool.connection() as con, con.transaction():
+            valor = con.execute(SQL_SIGUIENTE_CONTADOR, (prefijo,)).fetchone()[0]
         return f"{prefijo}-{valor:03d}"
 
     def iniciar(self, clave: str, huella: str) -> tuple[str, object]:
-        with self._pool.connection() as con:
-            with con.transaction():
-                cur = con.execute(SQL_INSERTAR_IDEMPOTENCIA, (clave, huella))
-                if cur.rowcount == 1:
-                    return "nueva", None
-                fila = con.execute(SQL_CONSULTAR_IDEMPOTENCIA, (clave,)).fetchone()
+        with self._pool.connection() as con, con.transaction():
+            cur = con.execute(SQL_INSERTAR_IDEMPOTENCIA, (clave, huella))
+            if cur.rowcount == 1:
+                return "nueva", None
+            fila = con.execute(SQL_CONSULTAR_IDEMPOTENCIA, (clave,)).fetchone()
         if fila is None:
             return self.iniciar(clave, huella)
         huella_previa, resp_previa = fila
@@ -258,11 +253,9 @@ class AlmacenPostgres(GeneradorIds):
         return "repetida", respuesta
 
     def completar(self, clave: str, respuesta) -> None:
-        with self._pool.connection() as con:
-            with con.transaction():
-                con.execute(SQL_COMPLETAR_IDEMPOTENCIA, (Jsonb(respuesta), clave))
+        with self._pool.connection() as con, con.transaction():
+            con.execute(SQL_COMPLETAR_IDEMPOTENCIA, (Jsonb(respuesta), clave))
 
     def liberar(self, clave: str) -> None:
-        with self._pool.connection() as con:
-            with con.transaction():
-                con.execute(SQL_LIBERAR_IDEMPOTENCIA, (clave,))
+        with self._pool.connection() as con, con.transaction():
+            con.execute(SQL_LIBERAR_IDEMPOTENCIA, (clave,))
