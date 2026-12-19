@@ -28,6 +28,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from adaptadores.cabeceras_http import instalar_cabeceras
+
 # La API conserva los códigos que ya usaba la implementación de ReservaU.
 ERRORES_HTTP = (
     (ValorInvalidoError, 400),
@@ -125,6 +127,7 @@ def crear_app(
     entorno_actual = entorno if entorno is not None else os.getenv("ENTORNO", os.getenv("APP_ENV", "dev"))
     commit_actual = commit if commit is not None else os.getenv("COMMIT_SHA", "local")
     aplicacion = FastAPI(title="ReservaU", description="API versionada /v1 y /v2", version="4.0.0")
+    instalar_cabeceras(aplicacion)
 
     # Referencias a dependencias, no datos de estudiantes ni claves locales.
     aplicacion.state.sistema = sistema
