@@ -18,7 +18,8 @@ FECHA = date(2027, 3, 2)
 def api(monkeypatch) -> ApiEnMemoria:
     falsa = ApiEnMemoria()
     monkeypatch.setattr(cliente, "crear_cliente",
-                        lambda: cliente.ClienteReservaU("http://api.prueba", transporte=falsa.transporte()))
+                        lambda: cliente.ClienteReservaU("http://api.prueba", transporte=falsa.transporte(),
+                                                        esperar=lambda segundos: None))
     st.cache_resource.clear()
     st.cache_data.clear()
     return falsa

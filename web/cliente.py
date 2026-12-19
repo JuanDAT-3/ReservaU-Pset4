@@ -7,8 +7,9 @@ app.py usa este módulo y muestra como mensajes las excepciones que lanza.
 import hashlib
 import json
 import os
+import time
 import uuid
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping
 from urllib.parse import quote
 
 import httpx
@@ -16,6 +17,7 @@ import httpx
 API_URL_LOCAL = "http://localhost:8000"
 GARANTIA_CENTAVOS = 500
 REINTENTOS = 2
+PAUSA_ENTRE_REINTENTOS = 0.5  # segundos; crece con cada reintento: 0.5 s antes del primero, 1 s antes del segundo
 SIN_INSTANCIA_DISPONIBLE = {502, 503, 504}
 
 
@@ -40,12 +42,16 @@ class FallaDeComunicacion(ErrorDeReservaU):
 
 class ClienteReservaU:
     """Una llamada por caso de uso. Las consultas y los POST con Idempotency-Key se reenvían si se pierde la respuesta;
-    la cancelación no, porque un reenvío de una cancelación ya aplicada respondería 409 y confundiría al usuario."""
+    la cancelación no, porque un reenvío de una cancelación ya aplicada respondería 409 y confundiría al usuario.
+    Antes de cada reenvío espera un poco más que la vez anterior, para no insistir sin pausa a una API que no responde."""
 
     def __init__(self, url_base: str, transporte: httpx.BaseTransport | None = None, tiempo_limite: float = 10.0,
-                 reintentos: int = REINTENTOS):
+                 reintentos: int = REINTENTOS, pausa: float = PAUSA_ENTRE_REINTENTOS,
+                 esperar: Callable[[float], None] | None = None):
         self.url_base = url_base.rstrip("/")
         self.reintentos = reintentos
+        self.pausa = pausa
+        self._esperar = esperar or time.sleep
         self._http = httpx.Client(base_url=self.url_base, transport=transporte, timeout=tiempo_limite)
 
     def salud(self) -> dict:
@@ -78,7 +84,9 @@ class ClienteReservaU:
         cabeceras = {"Idempotency-Key": clave} if clave else {}
         reenviable = metodo == "GET" or clave is not None
         falla = None
-        for _ in range(1 + (self.reintentos if reenviable else 0)):
+        for intento in range(1 + (self.reintentos if reenviable else 0)):
+            if intento:
+                self._esperar(self.pausa * intento)
             try:
                 respuesta = self._http.request(metodo, ruta, params=consulta, json=cuerpo, headers=cabeceras)
             except httpx.TransportError as e:
