@@ -44,6 +44,7 @@ from adaptadores.mensajeria import (
 from adaptadores.repositorio_postgres import (
     AlmacenPostgres,
     RepositorioCalendariosPostgres,
+    RepositorioGarantiasPostgres,
 )
 from adaptadores.repositorio_sqlite import RepositorioCalendariosSQLite
 from adaptadores.repositorios_memoria import (
@@ -111,13 +112,15 @@ def construir_sistema(repositorio: str | None = None) -> Sistema:
     if modo == "postgres":
         calendarios = RepositorioCalendariosPostgres()
         almacen = AlmacenPostgres(pool=calendarios._pool)
+        garantias = RepositorioGarantiasPostgres(pool=calendarios._pool)
     else:
         almacen = AlmacenCompartido()
         calendarios = RepositorioCalendariosSQLite() if modo == "sqlite" else RepositorioCalendariosMemoria()
+        garantias = RepositorioGarantiasMemoria()
     cache = CacheDisponibilidadMemoria(reloj, config.ttl_cache_segundos)
     cola = ColaEnMemoria()
     pasarela = PasarelaPagosSimulada()
-    servicio_pagos = ServicioGarantias(RepositorioGarantiasMemoria(), pasarela, almacen, reloj, traza)
+    servicio_pagos = ServicioGarantias(garantias, pasarela, almacen, reloj, traza)
     s = Servicios(construir_campus(), calendarios, RepositorioListasMemoria(),
                   RepositorioSolicitantesMemoria(construir_usuarios()), cache, cola, reloj, almacen, traza,
                   pagos=servicio_pagos)

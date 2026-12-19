@@ -116,7 +116,7 @@ def test_guardar_actualiza_estado_a_reembolsada_y_conserva_historial():
     garantia = Garantia.cobrada("G-002", "R-002", "U2", Dinero(500), "CHG-002", t_cobro)
     repo.guardar(garantia)
 
-    assert garantia.aplicar_resultado(ResultadoReserva.COMPLETADA) == "reembolsar"
+    assert garantia.aplicar_resultado(ResultadoReserva.CANCELACION_A_TIEMPO) == "reembolsar"
     garantia.confirmar_reembolso("REF-002", t_reembolso)
     repo.guardar(garantia)
 
