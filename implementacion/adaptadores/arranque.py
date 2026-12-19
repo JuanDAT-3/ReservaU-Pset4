@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 from datetime import datetime, time
 
@@ -39,6 +40,10 @@ from adaptadores.mensajeria import (
     PasarelaPagosSimulada,
     TrabajadorNotificaciones,
     TrabajadorPagos,
+)
+from adaptadores.repositorio_postgres import (
+    AlmacenPostgres,
+    RepositorioCalendariosPostgres,
 )
 from adaptadores.repositorio_sqlite import RepositorioCalendariosSQLite
 from adaptadores.repositorios_memoria import (
@@ -98,12 +103,17 @@ class Sistema:
     vencer_ofertas: VencerOfertas
 
 
-def construir_sistema(repositorio: str = "memoria") -> Sistema:
+def construir_sistema(repositorio: str | None = None) -> Sistema:
     config = ConfiguracionReglas()
     traza = TrazadorConsola()
     reloj = RelojSimulado(datetime(2027, 3, 1, 8, 0))
-    almacen = AlmacenCompartido()
-    calendarios = RepositorioCalendariosSQLite() if repositorio == "sqlite" else RepositorioCalendariosMemoria()
+    modo = repositorio or ("postgres" if os.getenv("DATABASE_URL") else "memoria")
+    if modo == "postgres":
+        calendarios = RepositorioCalendariosPostgres()
+        almacen = AlmacenPostgres(pool=calendarios._pool)
+    else:
+        almacen = AlmacenCompartido()
+        calendarios = RepositorioCalendariosSQLite() if modo == "sqlite" else RepositorioCalendariosMemoria()
     cache = CacheDisponibilidadMemoria(reloj, config.ttl_cache_segundos)
     cola = ColaEnMemoria()
     pasarela = PasarelaPagosSimulada()
