@@ -2,6 +2,7 @@
 
 import json
 
+import cliente as modulo_cliente
 import httpx
 import pytest
 from cliente import (
@@ -33,6 +34,7 @@ class ApiFalsa:
         return respuesta
 
     def cliente(self, **opciones) -> ClienteReservaU:
+        opciones.setdefault("esperar", no_esperar)
         return ClienteReservaU("http://api.prueba", transporte=httpx.MockTransport(self), **opciones)
 
     @property
@@ -49,6 +51,10 @@ def responde(codigo: int, cuerpo) -> httpx.Response:
 
 def respuesta_perdida() -> httpx.ReadTimeout:
     return httpx.ReadTimeout("la respuesta se perdió en la red")
+
+
+def no_esperar(segundos: float) -> None:
+    """Las pruebas no esperan de verdad entre reintentos: las que miden la espera pasan su propio `esperar`."""
 
 
 # --- Buscar --------------------------------------------------------------------------------------------------------
@@ -216,6 +222,67 @@ def test_las_consultas_tambien_se_reintentan():
 
     assert api.cliente().buscar("S-101", "2027-03-02", "10:00", 60) == ["Sala 101"]
     assert len(api.solicitudes) == 2
+
+
+# --- Espera entre reintentos: no se reenvía de inmediato a una API que no está respondiendo ------------------------
+
+def test_cada_reintento_espera_mas_que_el_anterior():
+    esperas = []
+    api = ApiFalsa(respuesta_perdida(), respuesta_perdida(), responde(201, RESERVA))
+
+    api.cliente(esperar=esperas.append).reservar("U1", "S-101", "2027-03-02", "10:00", 60, clave="k")
+
+    assert esperas == [0.5, 1.0]
+
+
+def test_si_la_api_responde_a_la_primera_no_espera():
+    esperas = []
+    api = ApiFalsa(responde(200, {"libres": []}))
+
+    api.cliente(esperar=esperas.append).buscar("S-101", "2027-03-02", "10:00", 60)
+
+    assert esperas == []
+
+
+def test_despues_del_ultimo_intento_no_espera():
+    esperas = []
+    api = ApiFalsa(respuesta_perdida())
+
+    with pytest.raises(FallaDeComunicacion):
+        api.cliente(reintentos=2, esperar=esperas.append).pagar("U2", "R-001", clave="pagar-R-001")
+
+    assert len(api.solicitudes) == 3
+    assert esperas == [0.5, 1.0]
+
+
+def test_cancelar_no_espera_porque_no_se_reenvia():
+    esperas = []
+    api = ApiFalsa(respuesta_perdida())
+
+    with pytest.raises(FallaDeComunicacion):
+        api.cliente(esperar=esperas.append).cancelar("U1", "R-001")
+
+    assert esperas == []
+
+
+def test_la_pausa_entre_reintentos_se_puede_configurar():
+    esperas = []
+    api = ApiFalsa(responde(503, {"error": "No hay instancias sanas"}), respuesta_perdida(),
+                   responde(200, {"libres": ["Sala 101"]}))
+
+    api.cliente(pausa=0.2, esperar=esperas.append).buscar("S-101", "2027-03-02", "10:00", 60)
+
+    assert esperas == [0.2, 0.4]
+
+
+def test_por_defecto_la_espera_es_de_verdad(monkeypatch):
+    esperas = []
+    monkeypatch.setattr(modulo_cliente.time, "sleep", esperas.append)
+    api = ApiFalsa(respuesta_perdida(), responde(200, {"libres": []}))
+
+    api.cliente(esperar=None).buscar("S-101", "2027-03-02", "10:00", 60)
+
+    assert esperas == [0.5]
 
 
 # --- Consultar y cancelar ------------------------------------------------------------------------------------------
