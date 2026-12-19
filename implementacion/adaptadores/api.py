@@ -213,3 +213,10 @@ class RedSimulada:
             self.respuestas_a_perder -= 1
             raise TimeoutError(f"la respuesta de {respuesta.instancia} se perdió en la red")
         return respuesta
+
+
+def crear_app(*, sistema=None, casos=None, almacen=None, entorno=None, commit=None):
+    """PSet 4: punto de entrada a FastAPI sin eliminar la API simulada PSet 3."""
+    from adaptadores.fastapi_app import crear_app as construir_fastapi
+
+    return construir_fastapi(sistema=sistema, casos=casos, almacen=almacen, entorno=entorno, commit=commit)
