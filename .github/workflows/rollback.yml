@@ -54,12 +54,12 @@ jobs:
 
       - name: Desplegar API en Render
         env:
-          HOOK: ${{ secrets.RENDER_HOOK_API }}
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
         run: curl -fsS -X POST "$HOOK&imgURL=$(jq -rn --arg u "$IMAGEN_API:$SHA" '$u|@uri')"
 
       - name: Desplegar web en Render
         env:
-          HOOK: ${{ secrets.RENDER_HOOK_WEB }}
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_WEB }}
         run: curl -fsS -X POST "$HOOK&imgURL=$(jq -rn --arg u "$IMAGEN_WEB:$SHA" '$u|@uri')"
 
       - name: Pasar URLs a humo
@@ -79,18 +79,20 @@ jobs:
       WEB_URL: ${{ needs.desplegar.outputs.web_url }}
 
     steps:
-      - name: Verificar SHA en /health y web en 200
+      - name: Verificar SHA en la API y en la web
         run: |
           LIMITE=$((SECONDS + 300))
           while [ $SECONDS -lt $LIMITE ]; do
-            SALUD=$(curl -fsS "$API_URL/health" || true)
-            CODIGO=$(curl -s -o /dev/null -w "%{http_code}" "$WEB_URL" || true)
-            if echo "$SALUD" | grep -q "$SHA" && [ "$CODIGO" = "200" ]; then
-              echo "Rollback OK: $SALUD | web $CODIGO"
+            SALUD=$(curl -fsS --connect-timeout 5 --max-time 10 "$API_URL/health" || true)
+            VERSION_WEB=$(curl -fsS --connect-timeout 5 --max-time 10 "$WEB_URL/app/static/version.txt" || true)
+            CODIGO=$(curl -s -o /dev/null --connect-timeout 5 --max-time 10 -w "%{http_code}" "$WEB_URL" || true)
+            if echo "$SALUD" | grep -q "$SHA" && [ "$VERSION_WEB" = "$SHA" ] && [ "$CODIGO" = "200" ]; then
+              echo "OK: API=$SALUD | web versión $VERSION_WEB, HTTP $CODIGO"
               exit 0
             fi
-            echo "Aún no: API=$SALUD web=$CODIGO. Espero 15 s"
+            echo "Aún no: API=$SALUD | web versión=$VERSION_WEB, HTTP $CODIGO. Espero 15 s"
             sleep 15
           done
-          echo "::error::En 5 minutos producción no respondió el commit $SHA o la web no dio 200"
+          echo "::error::En 5 minutos la API o la web no respondieron con el commit $SHA"
           exit 1
+
