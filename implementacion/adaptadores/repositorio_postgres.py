@@ -267,6 +267,69 @@ class AlmacenPostgres(GeneradorIds):
             con.execute(SQL_LIBERAR_IDEMPOTENCIA, (clave,))
 
 
+DDL_ESQUEMA_GARANTIAS = (
+    """
+    CREATE TABLE IF NOT EXISTS garantias (
+        id_reserva TEXT PRIMARY KEY,
+        id_garantia TEXT UNIQUE NOT NULL,
+        id_pagador TEXT NOT NULL,
+        estado TEXT NOT NULL,
+        datos JSONB NOT NULL
+    )
+    """,
+)
+
+SQL_OBTENER_GARANTIA_POR_RESERVA = "SELECT datos FROM garantias WHERE id_reserva = %s"
+SQL_GUARDAR_GARANTIA = (
+    "INSERT INTO garantias (id_reserva, id_garantia, id_pagador, estado, datos) "
+    "VALUES (%s, %s, %s, %s, %s) "
+    "ON CONFLICT (id_reserva) DO UPDATE SET "
+    "id_garantia = EXCLUDED.id_garantia, "
+    "id_pagador = EXCLUDED.id_pagador, "
+    "estado = EXCLUDED.estado, "
+    "datos = EXCLUDED.datos"
+)
+
+
+def _garantia_a_dict(garantia: Garantia) -> dict:
+    return {
+        "id_garantia": garantia.id_garantia,
+        "id_reserva": garantia.id_reserva,
+        "id_pagador": garantia.id_pagador,
+        "monto": {"centavos": garantia.monto.centavos, "moneda": garantia.monto.moneda},
+        "estado": garantia.estado.value,
+        "movimientos": [
+            {
+                "tipo": m.tipo,
+                "monto": {"centavos": m.monto.centavos, "moneda": m.monto.moneda},
+                "fecha": m.fecha.isoformat(),
+                "referencia": m.referencia,
+            }
+            for m in garantia.movimientos
+        ],
+    }
+
+
+def _garantia_desde_dict(datos: dict) -> Garantia:
+    movimientos = [
+        Movimiento(
+            tipo=m["tipo"],
+            monto=Dinero(m["monto"]["centavos"], m["monto"]["moneda"]),
+            fecha=datetime.fromisoformat(m["fecha"]),
+            referencia=m["referencia"],
+        )
+        for m in datos["movimientos"]
+    ]
+    return Garantia(
+        id_garantia=datos["id_garantia"],
+        id_reserva=datos["id_reserva"],
+        id_pagador=datos["id_pagador"],
+        monto=Dinero(datos["monto"]["centavos"], datos["monto"]["moneda"]),
+        estado=EstadoGarantia(datos["estado"]),
+        movimientos=movimientos,
+    )
+
+
 class RepositorioGarantiasPostgres(RepositorioGarantias):
     """Adaptador PostgreSQL del puerto RepositorioGarantias con ConnectionPool compartido."""
 
@@ -294,17 +357,8 @@ class RepositorioGarantiasPostgres(RepositorioGarantias):
 
     def _inicializar_esquema(self) -> None:
         with self._pool.connection() as con, con.transaction():
-            con.execute(
-                """
-                CREATE TABLE IF NOT EXISTS garantias (
-                    id_reserva TEXT PRIMARY KEY,
-                    id_garantia TEXT UNIQUE NOT NULL,
-                    id_pagador TEXT NOT NULL,
-                    estado TEXT NOT NULL,
-                    datos JSONB NOT NULL
-                )
-                """
-            )
+            for sentencia in DDL_ESQUEMA_GARANTIAS:
+                con.execute(sentencia)
 
     def cerrar(self) -> None:
         if self._pool_propio:
@@ -318,59 +372,17 @@ class RepositorioGarantiasPostgres(RepositorioGarantias):
 
     def por_reserva(self, id_reserva: str) -> Garantia | None:
         with self._pool.connection() as con:
-            fila = con.execute(
-                "SELECT datos FROM garantias WHERE id_reserva = %s",
-                (id_reserva,),
-            ).fetchone()
+            fila = con.execute(SQL_OBTENER_GARANTIA_POR_RESERVA, (id_reserva,)).fetchone()
         if fila is None:
             return None
         datos = fila[0] if isinstance(fila[0], dict) else json.loads(fila[0])
-        movimientos = [
-            Movimiento(
-                tipo=m["tipo"],
-                monto=Dinero(m["monto"]["centavos"], m["monto"]["moneda"]),
-                fecha=datetime.fromisoformat(m["fecha"]),
-                referencia=m["referencia"],
-            )
-            for m in datos["movimientos"]
-        ]
-        return Garantia(
-            id_garantia=datos["id_garantia"],
-            id_reserva=datos["id_reserva"],
-            id_pagador=datos["id_pagador"],
-            monto=Dinero(datos["monto"]["centavos"], datos["monto"]["moneda"]),
-            estado=EstadoGarantia(datos["estado"]),
-            movimientos=movimientos,
-        )
+        return _garantia_desde_dict(datos)
 
     def guardar(self, garantia: Garantia) -> None:
-        datos = {
-            "id_garantia": garantia.id_garantia,
-            "id_reserva": garantia.id_reserva,
-            "id_pagador": garantia.id_pagador,
-            "monto": {"centavos": garantia.monto.centavos, "moneda": garantia.monto.moneda},
-            "estado": garantia.estado.value,
-            "movimientos": [
-                {
-                    "tipo": m.tipo,
-                    "monto": {"centavos": m.monto.centavos, "moneda": m.monto.moneda},
-                    "fecha": m.fecha.isoformat(),
-                    "referencia": m.referencia,
-                }
-                for m in garantia.movimientos
-            ],
-        }
+        datos = _garantia_a_dict(garantia)
         with self._pool.connection() as con, con.transaction():
             con.execute(
-                """
-                INSERT INTO garantias (id_reserva, id_garantia, id_pagador, estado, datos)
-                VALUES (%s, %s, %s, %s, %s)
-                ON CONFLICT (id_reserva) DO UPDATE SET
-                    id_garantia = EXCLUDED.id_garantia,
-                    id_pagador = EXCLUDED.id_pagador,
-                    estado = EXCLUDED.estado,
-                    datos = EXCLUDED.datos
-                """,
+                SQL_GUARDAR_GARANTIA,
                 (
                     garantia.id_reserva,
                     garantia.id_garantia,
