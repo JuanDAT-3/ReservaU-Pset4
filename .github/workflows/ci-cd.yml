@@ -139,3 +139,112 @@ jobs:
       - name: Limpiar los servicios y datos temporales del runner
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+
+## Publicar
+  publicar:
+    name: publicar
+    runs-on: ubuntu-latest
+    needs: [calidad, punta_a_punta]
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      packages: write
+    env:
+      AMBIENTE: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+      IMAGEN_API: ghcr.io/juandat-3/reservau-api
+      IMAGEN_WEB: ghcr.io/juandat-3/reservau-web
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Iniciar sesión en GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Construir imágenes
+        run: |
+          docker build --build-arg COMMIT_SHA=$GITHUB_SHA -t $IMAGEN_API:$GITHUB_SHA -t $IMAGEN_API:$AMBIENTE implementacion
+          docker build --build-arg COMMIT_SHA=$GITHUB_SHA -t $IMAGEN_WEB:$GITHUB_SHA -t $IMAGEN_WEB:$AMBIENTE web
+
+      - name: Validar /health con docker run
+        run: |
+          docker run -d --name api -e PORT=8000 -e ENTORNO=$AMBIENTE -p 8000:8000 $IMAGEN_API:$GITHUB_SHA
+          docker run -d --name web -e PORT=8501 -p 8501:8501 $IMAGEN_WEB:$GITHUB_SHA
+          for i in $(seq 1 15); do
+            if curl -fsS --max-time 5 localhost:8000/health | grep -q "$GITHUB_SHA" && [ "$(curl -fsS --max-time 5 localhost:8501/app/static/version.txt)" = "$GITHUB_SHA" ]; then
+              echo "Imágenes OK"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs api; docker logs web
+          echo "::error::Las imágenes no respondieron /health"
+          exit 1
+
+      - name: Subir imágenes a GHCR
+        run: |
+          docker push --all-tags $IMAGEN_API
+          docker push --all-tags $IMAGEN_WEB
+
+  ## Desplegar
+  desplegar:
+    name: desplegar
+    runs-on: ubuntu-latest
+    needs: publicar
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    concurrency:
+      group: despliegue-${{ github.ref_name }}
+      cancel-in-progress: false
+    outputs:
+      api_url: ${{ steps.urls.outputs.api_url }}
+      web_url: ${{ steps.urls.outputs.web_url }}
+
+    steps:
+      - name: Desplegar API en Render
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
+          IMAGEN: ghcr.io/juandat-3/reservau-api:${{ github.sha }}
+        run: curl -fsS -X POST "$HOOK&imgURL=$(jq -rn --arg u "$IMAGEN" '$u|@uri')"
+
+      - name: Desplegar web en Render
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_WEB }}
+          IMAGEN: ghcr.io/juandat-3/reservau-web:${{ github.sha }}
+        run: curl -fsS -X POST "$HOOK&imgURL=$(jq -rn --arg u "$IMAGEN" '$u|@uri')"
+
+      - name: Pasar URLs a humo
+        id: urls
+        run: |
+          echo "api_url=${{ vars.API_URL }}" >> $GITHUB_OUTPUT
+          echo "web_url=${{ vars.WEB_URL }}" >> $GITHUB_OUTPUT
+
+  ## Humo
+  humo:
+    name: humo
+    runs-on: ubuntu-latest
+    needs: desplegar
+    env:
+      API_URL: ${{ needs.desplegar.outputs.api_url }}
+      WEB_URL: ${{ needs.desplegar.outputs.web_url }}
+
+    steps:
+      - name: Verificar SHA en la API y en la web
+        run: |
+          LIMITE=$((SECONDS + 300))
+          while [ $SECONDS -lt $LIMITE ]; do
+            SALUD=$(curl -fsS --connect-timeout 5 --max-time 10 "$API_URL/health" || true)
+            VERSION_WEB=$(curl -fsS --connect-timeout 5 --max-time 10 "$WEB_URL/app/static/version.txt" || true)
+            CODIGO=$(curl -s -o /dev/null --connect-timeout 5 --max-time 10 -w "%{http_code}" "$WEB_URL" || true)
+            if echo "$SALUD" | grep -q "$GITHUB_SHA" && [ "$VERSION_WEB" = "$GITHUB_SHA" ] && [ "$CODIGO" = "200" ]; then
+              echo "OK: API=$SALUD | web versión $VERSION_WEB, HTTP $CODIGO"
+              exit 0
+            fi
+            echo "Aún no: API=$SALUD | web versión=$VERSION_WEB, HTTP $CODIGO. Espero 15 s"
+            sleep 15
+          done
+          echo "::error::En 5 minutos la API o la web no respondieron con el commit $GITHUB_SHA"
+          exit 1
+
