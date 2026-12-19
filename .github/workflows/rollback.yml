@@ -1,0 +1,96 @@
+# Rollback ReservaU
+name: Rollback ReservaU
+
+## Disparo manual
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "SHA completo del commit a recuperar"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ## Desplegar versión anterior
+  desplegar:
+    name: desplegar
+    runs-on: ubuntu-latest
+    environment: prod
+    concurrency:
+      group: despliegue-main
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SHA: ${{ inputs.sha }}
+      IMAGEN_API: ghcr.io/juandat-3/reservau-api
+      IMAGEN_WEB: ghcr.io/juandat-3/reservau-web
+    outputs:
+      api_url: ${{ steps.urls.outputs.api_url }}
+      web_url: ${{ steps.urls.outputs.web_url }}
+
+    steps:
+      - name: Validar SHA
+        run: |
+          if ! echo "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::El SHA debe tener 40 caracteres hexadecimales"
+            exit 1
+          fi
+
+      - name: Iniciar sesión en GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Verificar que las imágenes existen
+        run: |
+          docker manifest inspect $IMAGEN_API:$SHA > /dev/null
+          docker manifest inspect $IMAGEN_WEB:$SHA > /dev/null
+          echo "Imágenes del commit $SHA encontradas, no se reconstruye nada"
+
+      - name: Desplegar API en Render
+        env:
+          HOOK: ${{ secrets.RENDER_HOOK_API }}
+        run: curl -fsS -X POST "$HOOK&imgURL=$(jq -rn --arg u "$IMAGEN_API:$SHA" '$u|@uri')"
+
+      - name: Desplegar web en Render
+        env:
+          HOOK: ${{ secrets.RENDER_HOOK_WEB }}
+        run: curl -fsS -X POST "$HOOK&imgURL=$(jq -rn --arg u "$IMAGEN_WEB:$SHA" '$u|@uri')"
+
+      - name: Pasar URLs a humo
+        id: urls
+        run: |
+          echo "api_url=${{ vars.API_URL }}" >> $GITHUB_OUTPUT
+          echo "web_url=${{ vars.WEB_URL }}" >> $GITHUB_OUTPUT
+
+  ## Humo
+  humo:
+    name: humo
+    runs-on: ubuntu-latest
+    needs: desplegar
+    env:
+      SHA: ${{ inputs.sha }}
+      API_URL: ${{ needs.desplegar.outputs.api_url }}
+      WEB_URL: ${{ needs.desplegar.outputs.web_url }}
+
+    steps:
+      - name: Verificar SHA en /health y web en 200
+        run: |
+          LIMITE=$((SECONDS + 300))
+          while [ $SECONDS -lt $LIMITE ]; do
+            SALUD=$(curl -fsS "$API_URL/health" || true)
+            CODIGO=$(curl -s -o /dev/null -w "%{http_code}" "$WEB_URL" || true)
+            if echo "$SALUD" | grep -q "$SHA" && [ "$CODIGO" = "200" ]; then
+              echo "Rollback OK: $SALUD | web $CODIGO"
+              exit 0
+            fi
+            echo "Aún no: API=$SALUD web=$CODIGO. Espero 15 s"
+            sleep 15
+          done
+          echo "::error::En 5 minutos producción no respondió el commit $SHA o la web no dio 200"
+          exit 1
