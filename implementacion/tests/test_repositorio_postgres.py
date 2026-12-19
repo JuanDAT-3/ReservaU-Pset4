@@ -4,7 +4,6 @@ from datetime import datetime
 
 import psycopg
 import pytest
-
 from adaptadores.arranque import construir_campus, construir_usuarios
 from adaptadores.basicos import AlmacenCompartido, RelojSimulado, TrazadorConsola
 from adaptadores.cache import CacheDisponibilidadMemoria
@@ -19,7 +18,11 @@ from adaptadores.repositorios_memoria import (
 from casos_de_uso.reservas import BuscarEspaciosDisponibles, ReservarRecurso
 from casos_de_uso.servicios import Servicios
 from dominio.calendario import CalendarioRecurso
-from dominio.errores import ConflictoDeVersionError, LimiteDiarioError, RecursoNoDisponibleError
+from dominio.errores import (
+    ConflictoDeVersionError,
+    LimiteDiarioError,
+    RecursoNoDisponibleError,
+)
 from dominio.franja import Franja
 from dominio.politicas import EstadoReserva
 from dominio.reserva import ReservaEquipoOficial, ReservaRegular

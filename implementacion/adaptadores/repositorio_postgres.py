@@ -2,13 +2,13 @@ import json
 import os
 import threading
 import time
+from typing import Self
 
-from psycopg.types.json import Jsonb
-from psycopg_pool import ConnectionPool
-
-from casos_de_uso.puertos import RepositorioCalendarios
+from casos_de_uso.puertos import GeneradorIds, RepositorioCalendarios
 from dominio.calendario import CalendarioRecurso
 from dominio.errores import ConflictoDeVersionError
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 DDL_ESQUEMA_CALENDARIOS = (
     """
@@ -93,17 +93,16 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         if self._pool_propio:
             self._pool.close()
 
-    def __enter__(self) -> "RepositorioCalendariosPostgres":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self.cerrar()
 
     def _inicializar_esquema(self) -> None:
-        with self._pool.connection() as con:
-            with con.transaction():
-                for sentencia in DDL_ESQUEMA_CALENDARIOS:
-                    con.execute(sentencia)
+        with self._pool.connection() as con, con.transaction():
+            for sentencia in DDL_ESQUEMA_CALENDARIOS:
+                con.execute(sentencia)
 
     def _aplicar_latencia(self) -> None:
         if self.latencia > 0:
@@ -127,30 +126,29 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         nueva_version = calendario.version + 1
         datos["version"] = nueva_version
 
-        with self._pool.connection() as con:
-            with con.transaction():
-                if calendario.version == 0:
-                    cur = con.execute(
-                        SQL_INSERTAR_CALENDARIO_V0,
-                        (calendario.id_recurso, nueva_version, Jsonb(datos)),
-                    )
-                else:
-                    cur = con.execute(
-                        SQL_ACTUALIZAR_CALENDARIO,
-                        (nueva_version, Jsonb(datos), calendario.id_recurso, calendario.version),
-                    )
-                if cur.rowcount != 1:
-                    with self._candado:
-                        self.conflictos += 1
-                    raise ConflictoDeVersionError(calendario.id_recurso)
+        with self._pool.connection() as con, con.transaction():
+            if calendario.version == 0:
+                cur = con.execute(
+                    SQL_INSERTAR_CALENDARIO_V0,
+                    (calendario.id_recurso, nueva_version, Jsonb(datos)),
+                )
+            else:
+                cur = con.execute(
+                    SQL_ACTUALIZAR_CALENDARIO,
+                    (nueva_version, Jsonb(datos), calendario.id_recurso, calendario.version),
+                )
+            if cur.rowcount != 1:
+                with self._candado:
+                    self.conflictos += 1
+                raise ConflictoDeVersionError(calendario.id_recurso)
 
-                filas_reservas = [
-                    (r["id"], calendario.id_recurso, r["inicio"][:10], r["solicitante"])
-                    for r in datos["reservas"]
-                ]
-                if filas_reservas:
-                    with con.cursor() as cur_lote:
-                        cur_lote.executemany(SQL_REGISTRAR_RESERVA, filas_reservas)
+            filas_reservas = [
+                (r["id"], calendario.id_recurso, r["inicio"][:10], r["solicitante"])
+                for r in datos["reservas"]
+            ]
+            if filas_reservas:
+                with con.cursor() as cur_lote:
+                    cur_lote.executemany(SQL_REGISTRAR_RESERVA, filas_reservas)
 
         calendario.version = nueva_version
 
@@ -160,3 +158,104 @@ class RepositorioCalendariosPostgres(RepositorioCalendarios):
         if not fila:
             raise KeyError(f"No existe la reserva {id_reserva}")
         return fila[0]
+
+
+DDL_ESQUEMA_ALMACEN = (
+    """
+    CREATE TABLE IF NOT EXISTS contadores (
+        prefijo TEXT PRIMARY KEY,
+        valor INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS idempotencia (
+        clave TEXT PRIMARY KEY,
+        huella TEXT NOT NULL,
+        respuesta JSONB NULL,
+        creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+)
+
+SQL_SIGUIENTE_CONTADOR = (
+    "INSERT INTO contadores (prefijo, valor) VALUES (%s, 1) "
+    "ON CONFLICT (prefijo) DO UPDATE SET valor = contadores.valor + 1 "
+    "RETURNING valor"
+)
+SQL_INSERTAR_IDEMPOTENCIA = (
+    "INSERT INTO idempotencia (clave, huella, respuesta) "
+    "VALUES (%s, %s, NULL) ON CONFLICT (clave) DO NOTHING"
+)
+SQL_CONSULTAR_IDEMPOTENCIA = "SELECT huella, respuesta FROM idempotencia WHERE clave = %s"
+SQL_COMPLETAR_IDEMPOTENCIA = "UPDATE idempotencia SET respuesta = %s WHERE clave = %s"
+SQL_LIBERAR_IDEMPOTENCIA = "DELETE FROM idempotencia WHERE clave = %s"
+
+
+class AlmacenPostgres(GeneradorIds):
+    """Almacén compartido en PostgreSQL para generación atómica de IDs y claves de idempotencia."""
+
+    def __init__(
+        self,
+        database_url: str | None = None,
+        *,
+        pool: ConnectionPool | None = None,
+        min_size: int = 1,
+        max_size: int = 5,
+    ):
+        self._database_url = normalizar_database_url(database_url) if pool is None else ""
+        self._pool_propio = pool is None
+        self._pool = (
+            pool
+            if pool is not None
+            else ConnectionPool(
+                conninfo=self._database_url,
+                min_size=min_size,
+                max_size=max_size,
+                open=True,
+            )
+        )
+        self._inicializar_esquema()
+
+    def _inicializar_esquema(self) -> None:
+        with self._pool.connection() as con, con.transaction():
+            for sentencia in DDL_ESQUEMA_ALMACEN:
+                con.execute(sentencia)
+
+    def cerrar(self) -> None:
+        if self._pool_propio:
+            self._pool.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.cerrar()
+
+    def siguiente(self, prefijo: str) -> str:
+        with self._pool.connection() as con, con.transaction():
+            valor = con.execute(SQL_SIGUIENTE_CONTADOR, (prefijo,)).fetchone()[0]
+        return f"{prefijo}-{valor:03d}"
+
+    def iniciar(self, clave: str, huella: str) -> tuple[str, object]:
+        with self._pool.connection() as con, con.transaction():
+            cur = con.execute(SQL_INSERTAR_IDEMPOTENCIA, (clave, huella))
+            if cur.rowcount == 1:
+                return "nueva", None
+            fila = con.execute(SQL_CONSULTAR_IDEMPOTENCIA, (clave,)).fetchone()
+        if fila is None:
+            return self.iniciar(clave, huella)
+        huella_previa, resp_previa = fila
+        if huella_previa != huella:
+            return "otro_cuerpo", None
+        if resp_previa is None:
+            return "en_proceso", None
+        respuesta = resp_previa if isinstance(resp_previa, dict) else json.loads(resp_previa)
+        return "repetida", respuesta
+
+    def completar(self, clave: str, respuesta) -> None:
+        with self._pool.connection() as con, con.transaction():
+            con.execute(SQL_COMPLETAR_IDEMPOTENCIA, (Jsonb(respuesta), clave))
+
+    def liberar(self, clave: str) -> None:
+        with self._pool.connection() as con, con.transaction():
+            con.execute(SQL_LIBERAR_IDEMPOTENCIA, (clave,))
