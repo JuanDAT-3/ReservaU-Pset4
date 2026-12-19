@@ -1,7 +1,12 @@
 from datetime import datetime
 
 from dominio.configuracion import ConfiguracionReglas
-from dominio.errores import LimiteDiarioError, RecursoBloqueadoError, RecursoNoDisponibleError, ReservaNoActivaError
+from dominio.errores import (
+    LimiteDiarioError,
+    RecursoBloqueadoError,
+    RecursoNoDisponibleError,
+    ReservaNoActivaError,
+)
 from dominio.espacios import partes_en_conflicto
 from dominio.eventos import LIBERADA, OCUPADA, EventoCalendario, ObservadorCalendario
 from dominio.franja import Franja
