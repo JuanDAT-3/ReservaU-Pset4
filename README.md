@@ -6,7 +6,7 @@ ReservaU permite buscar y reservar espacios universitarios, cancelar reservas, g
 - [Flujo de desarrollo](docs/diagramas.md#flujo-de-desarrollo)
 - [Despliegue](docs/diagramas.md#despliegue)
 
-La [base del PSet 3](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/1) se eligió porque separa el dominio y los casos de uso de los adaptadores. Esa separación permitió llevar la entrada HTTP a FastAPI y conectar PostgreSQL mediante los puertos existentes. Su [simulación](implementacion/simulacion.py) también ofrece 12 escenarios de referencia para organizar las pruebas.
+La [implementación del PSet 3 de Juan](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/1) se eligió porque separa el dominio y los casos de uso de los adaptadores. Esa separación permitió llevar la entrada HTTP a FastAPI y conectar PostgreSQL mediante los puertos existentes. Su [simulación](implementacion/simulacion.py) también ofrece 12 escenarios de referencia para organizar las pruebas.
 
 ## Ejecutar localmente
 
@@ -29,17 +29,17 @@ Instalar las dependencias con Python 3.12, la versión que usa CI:
 ```bash
 python -m pip install -r requirements-ci.txt
 
-# Cliente HTTP y aplicación web con dobles de prueba.
-python -m pytest web/tests -q
+# Unitarias del núcleo, cliente HTTP y web una vez integrado el PR #20.
+python -m pytest tests/unitarias web/tests -q
 
-# Integración de API, límites temporales y contrato de persistencia.
-python -m pytest implementacion/tests -q
+# Integración de los 12 escenarios, API, límites temporales y persistencia.
+python -m pytest tests/integracion implementacion/tests -q
 
 # Mismo alcance de cobertura que calidad.
 python -m pytest . -m "not e2e" --cov=implementacion/dominio --cov=implementacion/casos_de_uso --cov-fail-under=80
 ```
 
-Para incluir las variantes PostgreSQL en la integración, exportar `TEST_DATABASE_URL` de una base exclusiva para pruebas. Las fixtures pueden limpiar sus tablas. En CI, el job [calidad](.github/workflows/ci-cd.yml) también exige por separado el 80 % en cada uno de los dos directorios. La suite específica de unitarias del núcleo y el mapeo completo de integración se encuentran en el [PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20).
+Para incluir las variantes PostgreSQL en la integración, exportar `TEST_DATABASE_URL` de una base exclusiva para pruebas. Las fixtures pueden limpiar sus tablas. En CI, el job [calidad](.github/workflows/ci-cd.yml) también exige por separado el 80 % en cada uno de los dos directorios. Mientras el [PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20) esté abierto, usar su rama `feat/pruebas-unitarias-e-integracion` para los comandos con `tests/unitarias` y `tests/integracion`. Los directorios `web/tests` e `implementacion/tests` ya existen en `dev`.
 
 Las pruebas E2E hacen peticiones HTTP contra el entorno local de Compose. Después de iniciarlo:
 
@@ -47,34 +47,36 @@ Las pruebas E2E hacen peticiones HTTP contra el entorno local de Compose. Despu�
 python -m pytest tests/e2e -m e2e -v -ra
 ```
 
-| Medición | Pruebas | Tiempo y evidencia |
+| Nivel | Pruebas | Tiempo y evidencia |
 | --- | --- | --- |
-| Cliente HTTP y web (local) | 60 aprobadas | 2,95 s |
-| Implementación e integración (local) | 88 aprobadas, 17 omitidas sin PostgreSQL | 4,65 s |
-| Suite combinada con cobertura (local) | 148 aprobadas, 17 omitidas, 7 E2E excluidas | 13,60 s. Cobertura combinada de 86,64 %, con 91 % en dominio y 81 % en casos de uso. |
-| Unitarias e integración en CI | Suite combinada de `calidad` | Paso de pytest de unos 9 s en el [run verde de dev](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50554845048), con PostgreSQL de prueba y ambos umbrales aprobados. |
-| E2E en CI | 7 en [test_flujos_e2e.py](tests/e2e/test_flujos_e2e.py) | Paso de pytest de alrededor de 1 s en ese run, con Compose ya iniciado. |
-
-Mediciones locales en Windows con Python 3.14. El workflow de CI usa Python 3.12.
+| Unitarias de núcleo, cliente HTTP y web | 91 aprobadas | 4,93 s en Windows con Python 3.14, sobre el commit `c3aa6ff` del [PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20). |
+| Integración | 112 aprobadas y 23 omitidas sin PostgreSQL | 5,25 s en la misma revisión local. |
+| Unitarias e integración con PostgreSQL en CI | 226 aprobadas | 14,58 s en [calidad del PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50563759539/job/156019978256). Cobertura de 94,51 % combinada, 98 % en dominio y 90 % en casos de uso. |
+| Punta a punta con Docker Compose | 7 aprobadas | 0,12 s de pytest en [punta_a_punta del PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50563759539/job/156020332780), con Compose ya iniciado. |
 
 ### Los 12 escenarios del PSet 3
 
-`test_escenarios_pset3.py` contiene los 12 casos de integración del [PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20/files). La tabla indica además el archivo equivalente o relacionado que ya está disponible en `dev`. Para los escenarios dependientes del tiempo se usa el reloj simulado. El escenario con caída de instancia requiere verificar el reintento entre dos aplicaciones FastAPI sobre la misma base PostgreSQL.
+[tests/integracion/test_escenarios_pset3.py][escenarios] contiene los 12 casos de integración del [PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20/files). La tabla enlaza también las pruebas relacionadas disponibles en `dev`. Los escenarios con ventanas de tiempo se prueban con el reloj simulado.
+
+En el escenario 10, la prueba con dos FastAPI verifica un solo cargo al reenviar la misma clave. PostgreSQL almacena los calendarios, mientras que ambas aplicaciones de prueba comparten en memoria el almacén de idempotencia y el repositorio de garantías. Para cubrir por completo la caída de una instancia, cada aplicación debe tener su propio almacén conectado a la misma base PostgreSQL y el reintento debe ocurrir después de cerrar la primera aplicación.
 
 | N.º | Escenario | Nivel y archivo |
 | --- | --- | --- |
-| 1 | Disponibilidad por campus, biblioteca, piso y sala | Integración (`test_escenarios_pset3.py`) y [E2E](tests/e2e/test_flujos_e2e.py). |
-| 2 | Media cancha ocupada y rechazo de la cancha completa | Integración (`test_escenarios_pset3.py`) y [E2E](tests/e2e/test_flujos_e2e.py). |
-| 3 | Tercera reserva del mismo recurso en un día | Integración (`test_escenarios_pset3.py`, [contrato](implementacion/tests/test_repositorio_postgres.py)) y [E2E](tests/e2e/test_flujos_e2e.py). |
-| 4 | Dos personas en lista de espera y oferta que vence a los 15 minutos | Integración con reloj simulado (`test_escenarios_pset3.py`, [límites temporales](implementacion/tests/test_limites_temporales.py)). |
-| 5 | 50 consultas repetidas e invalidación de caché | Integración (`test_escenarios_pset3.py`, PR #20). |
-| 6 | Caída del proveedor de SMS, reintentos y cola de mensajes muertos | Integración (`test_escenarios_pset3.py`, PR #20). |
-| 7 | Respuesta de cobro perdida e idempotencia | Integración (`test_escenarios_pset3.py`, [FastAPI](implementacion/tests/test_api_fastapi.py)) y [E2E](tests/e2e/test_flujos_e2e.py). |
-| 8 | Reembolso por cancelación a tiempo y retención por ausencia | Integración con reloj simulado (`test_escenarios_pset3.py`, PR #20). |
-| 9 | Interoperabilidad de `/v1/` y `/v2/` sobre las mismas reservas | Integración (`test_escenarios_pset3.py`, [FastAPI](implementacion/tests/test_api_fastapi.py)) y [E2E](tests/e2e/test_flujos_e2e.py). |
-| 10 | Caída durante un cobro y reintento sin cargo duplicado | Integración (`test_escenarios_pset3.py` con simulación y `test_api_integracion.py` con FastAPI/PostgreSQL, PR #20). |
-| 11 | Equivalencia entre memoria, SQLite y PostgreSQL | Integración (`test_escenarios_pset3.py` y [contrato parametrizado](implementacion/tests/test_repositorio_postgres.py)). |
-| 12 | Solicitudes simultáneas y concurrencia optimista | Integración (`test_escenarios_pset3.py` y [concurrencia en PostgreSQL](implementacion/tests/test_repositorio_postgres.py)). |
+| 1 | Disponibilidad por campus, biblioteca, piso y sala | Integración ([escenarios][escenarios]) y [E2E](tests/e2e/test_flujos_e2e.py). |
+| 2 | Media cancha ocupada y rechazo de la cancha completa | Integración ([escenarios][escenarios]) y [E2E](tests/e2e/test_flujos_e2e.py). |
+| 3 | Tercera reserva del mismo recurso en un día | Integración ([escenarios][escenarios], [contrato](implementacion/tests/test_repositorio_postgres.py)) y [E2E](tests/e2e/test_flujos_e2e.py). |
+| 4 | Dos personas en lista de espera y oferta que vence a los 15 minutos | Integración con reloj simulado ([escenarios][escenarios], [límites temporales](implementacion/tests/test_limites_temporales.py)). |
+| 5 | 50 consultas repetidas e invalidación de caché | Integración ([escenarios][escenarios], PR #20). |
+| 6 | Caída del proveedor de SMS, reintentos y cola de mensajes muertos | Integración ([escenarios][escenarios], PR #20). |
+| 7 | Respuesta de cobro perdida e idempotencia | Integración ([escenarios][escenarios], [FastAPI](implementacion/tests/test_api_fastapi.py)) y [E2E](tests/e2e/test_flujos_e2e.py). |
+| 8 | Reembolso por cancelación a tiempo y retención por ausencia | Integración con reloj simulado ([escenarios][escenarios], PR #20). |
+| 9 | Interoperabilidad de `/v1/` y `/v2/` sobre las mismas reservas | Integración ([escenarios][escenarios], [FastAPI](implementacion/tests/test_api_fastapi.py)) y [E2E](tests/e2e/test_flujos_e2e.py). |
+| 10 | Caída durante un cobro y reintento sin cargo duplicado | Integración ([simulación][escenarios] y [prueba de dos aplicaciones FastAPI][dos-apps] con PostgreSQL para calendarios). |
+| 11 | Equivalencia entre memoria, SQLite y PostgreSQL | Integración ([escenarios][escenarios] y [contrato parametrizado](implementacion/tests/test_repositorio_postgres.py)). |
+| 12 | Solicitudes simultáneas y concurrencia optimista | Integración ([escenarios][escenarios] y [concurrencia en PostgreSQL](implementacion/tests/test_repositorio_postgres.py)). |
+
+[escenarios]: https://github.com/JuanDAT-3/ReservaU-Pset4/blob/c3aa6ff4d638748c18e43c6b41c435de8d3da5e6/tests/integracion/test_escenarios_pset3.py
+[dos-apps]: https://github.com/JuanDAT-3/ReservaU-Pset4/blob/c3aa6ff4d638748c18e43c6b41c435de8d3da5e6/tests/integracion/test_api_integracion.py#L80
 
 ## Servicios y evidencias
 
@@ -89,8 +91,10 @@ Cada API recibe la URL de su propia base mediante la variable `DATABASE_URL` de 
 Imágenes en GHCR: `ghcr.io/juandat-3/reservau-api` y `ghcr.io/juandat-3/reservau-web`. Cada publicación crea un tag con el SHA y otro con el entorno. Render recibe el SHA en `imgURL`.
 
 - CI/CD: [ejecución roja](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50527107273) y [ejecución verde en dev](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50554845048).
-- TDD: [PR #25 de idempotencia](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/25/commits) y [PR #39 de garantías](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/39/commits) registran commits RED y GREEN. Queda asociar las ejecuciones y el feedback del PSet 3 que corrige cada PR.
-- Producción: [despliegue y humo en `main` con aprobación de Wilkar en el entorno `prod`](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50562431881). El [rollback manual](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50563570545) quedó a la espera de aprobación en el momento de esta revisión. [Workflow de rollback](.github/workflows/rollback.yml).
+- TDD de idempotencia, [PR #25](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/25). [RED `344a1b0`](https://github.com/JuanDAT-3/ReservaU-Pset4/commit/344a1b07e72134ebdd0aca5460ec568a4a52a1cb) introduce las pruebas y [GREEN `e976d5f`](https://github.com/JuanDAT-3/ReservaU-Pset4/commit/e976d5f8270922464b1a7881dab0c6c773a14fbd) implementa el almacén PostgreSQL. El PR registra 30 pruebas aprobadas contra PostgreSQL tras la implementación.
+- TDD de garantías, [PR #39](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/39). [RED `18a22f2`](https://github.com/JuanDAT-3/ReservaU-Pset4/commit/18a22f2dc1ef92d79ff1cad68358b7202fc11da7) registra un fallo de importación señalado en el PR y [GREEN `018df30`](https://github.com/JuanDAT-3/ReservaU-Pset4/commit/018df306915a30e0a7e81fff8fb45852e749f0a9) agrega el repositorio. [CI verde del PR #39](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50533295560).
+- Producción: [despliegue y humo en `main` con aprobación de Wilkar en el entorno `prod`](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50562431881).
+- [Rollback manual en producción](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50563570545). Recuperó el SHA `8d81990` en 3 min 58 s desde el inicio del run, con aprobación incluida. Desde el inicio de `desplegar` hasta el final de `humo` transcurrieron 1 min 24 s. [Humo verificó el SHA de API y web y HTTP 200](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50563570545/job/156020206215). Tras el ejercicio, la API de producción reportó el SHA recuperado. Restaurar la última versión de `main` corresponde al equipo de producción. [Workflow de rollback](.github/workflows/rollback.yml).
 
 ### Contribuciones
 
@@ -103,6 +107,8 @@ Imágenes en GHCR: `ghcr.io/juandat-3/reservau-api` y `ghcr.io/juandat-3/reserva
 | Juan (`@JuanDAT-3`) | Producción en Render y jobs `publicar`, `desplegar` y `humo`, además del rollback. | [#43](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/43), [#41](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/41), [#35](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/35), [#17](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/17), [#5](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/5), [#1](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/1) | [#37](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/37#pullrequestreview-6427016313), [#34](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/34#pullrequestreview-6425834915), [#24](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/24#pullrequestreview-6418499677) |
 | Joshua (`@JoshuaVEc`) | Los 12 escenarios en pytest, cobertura del 80 %, pruebas E2E, diagramas hexagonal, de flujo y de despliegue, y README. | [#21](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/21) | [#19](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/19#pullrequestreview-6415778169), [#9](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/9#pullrequestreview-6415823582), [#6](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/6#pullrequestreview-6415837860) |
 
+Para la contribución individual de Joshua, [#21](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/21) está fusionado en `dev`. [#20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20) y [#46](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/46) siguen en revisión. La rúbrica cuenta los PR cuando se fusionan.
+
 ## Preguntas de diseño
 
 1. **Integración continua.** En el corte de 22 PR fusionados en `dev` la mediana entre apertura y merge fue de 5,17 h. El [PR #6](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/6) tardó alrededor de 52,87 h. Durante la revisión se pidieron cambios en la configuración de la base de pruebas, la fixture parametrizada, el pool de conexiones y las dependencias de desarrollo. [Revisión del PR #6](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/6#pullrequestreview-6412589413). Un cambio grande puede entrar como PR pequeños con una interfaz estable y una opción de configuración desactivada en producción hasta completar la funcionalidad.
@@ -111,7 +117,7 @@ Imágenes en GHCR: `ghcr.io/juandat-3/reservau-api` y `ghcr.io/juandat-3/reserva
 4. **Pruebas intermitentes.** Registrar el fallo y corregir la causa, por ejemplo sustituyendo esperas fijas por una comprobación de disponibilidad con límite de tiempo. Reintentar hasta ver verde oculta señales y hace difícil distinguir problemas del entorno de regresiones.
 5. **Disponibilidad.** El arranque en frío de Render Free retrasa la primera petición. Humo sondea durante una ventana nominal de cinco minutos. Si el requisito de latencia del PSet 3 se aplica también a la primera petición, una instancia siempre activa permitiría medirlo y cumplirlo sin esperar el arranque.
 6. **Tiempo real.** El segundo estudiante ve la ocupación en su siguiente consulta. Se podría emitir un evento por SSE al cambiar la disponibilidad. Con varias instancias, un canal compartido haría llegar los cambios a los clientes conectados a cualquier instancia.
-7. **Feed de actividad.** Para un conjunto acotado de equipos seguidos, `fan-out on read` permitiría consultar las reservas oficiales recientes con índices y una caché corta. Las consultas de disponibilidad del PSet sugieren un uso intensivo de lecturas, pero conviene medir la proporción propia del feed. `Fan-out on write` cobraría sentido si la lectura repetida de las mismas publicaciones pasa a dominar el costo.
+7. **Feed de actividad.** Para un conjunto acotado de equipos seguidos, `fan-out on read` permitiría consultar las reservas oficiales recientes con índices y una caché corta. El [escenario 5 del PSet 3](implementacion/simulacion.py#L94) ejercita 50 consultas iguales seguidas de una reserva, una relación de 50 a 1 en ese escenario. Esa carga favorece índices y caché de lecturas. El feed incorpora además un factor de seguidores que se debe medir antes de duplicar escrituras por cada reserva. `Fan-out on write` cobraría sentido si la lectura repetida de las mismas publicaciones pasa a dominar el costo.
 
 ## Decisiones de diseño
 
@@ -132,7 +138,7 @@ Imágenes en GHCR: `ghcr.io/juandat-3/reservau-api` y `ghcr.io/juandat-3/reserva
 
 | Incidente | Verificación y evidencia | Recuperación o control |
 | --- | --- | --- |
-| La ventana del capitán pasó de 24 h a 2 h | Prueba de política de cancelación en el [PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20/files), ejecutada por `calidad` al integrarse | Revisión y checks en el PR. Ante una regresión desplegada, ejecutar el rollback con el SHA anterior y registrar la duración. |
+| La ventana del capitán pasó de 24 h a 2 h | `test_politica_cancelacion_capitan_exige_24_horas_y_estudiante_2_horas` en [test_dominio.py](https://github.com/JuanDAT-3/ReservaU-Pset4/blob/c3aa6ff4d638748c18e43c6b41c435de8d3da5e6/tests/unitarias/test_dominio.py#L165). La política exige 24 h al capitán y 2 h al estudiante. | El check `calidad` ejecuta la prueba unitaria. La revisión y los checks requeridos del PR protegen el merge, y `origen` exige que el PR a `main` venga de `dev`. Si se despliega la regresión, recuperar el SHA sano con [rollback.yml](.github/workflows/rollback.yml). El ejercicio documentado tardó 3 min 58 s. |
 | Se perdió el límite de dos reservas | [E2E](tests/e2e/test_flujos_e2e.py) y [prueba de contrato](implementacion/tests/test_repositorio_postgres.py) | `calidad` y `punta_a_punta` antes de promover un cambio. |
 | Diferencias de versión de Python | [Dockerfile de API](implementacion/Dockerfile), [Dockerfile web](web/Dockerfile) y CI | Probar los contenedores y desplegar el artefacto identificado por SHA. |
 | Reservas ficticias visibles | PostgreSQL temporal para CI y bases separadas por entorno en el [diseño de despliegue](docs/diagramas.md#despliegue) | Ejecutar las pruebas sobre la base temporal y revisar la separación de las conexiones en Render. |
