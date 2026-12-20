@@ -8,6 +8,38 @@ ReservaU permite buscar y reservar espacios universitarios, cancelar reservas, g
 
 La [implementación del PSet 3 de Juan](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/1) se eligió porque separa el dominio y los casos de uso de los adaptadores. Esa separación permitió llevar la entrada HTTP a FastAPI y conectar PostgreSQL mediante los puertos existentes. Su [simulación](implementacion/simulacion.py) también ofrece 12 escenarios de referencia para organizar las pruebas.
 
+## Requerimientos
+
+Continúan la numeración del [PSet 3](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/1) (RF-01 a RF-32 y RNF-01 a RNF-15, sin cambios). Los nuevos surgen de la solicitud de Servicios Estudiantiles y de los siete incidentes de Operaciones de Tecnología.
+
+### Requerimientos funcionales
+
+- **RF-33 [Nuevo]:** El sistema debe ofrecer una aplicación web que permita, desde el navegador, buscar espacios disponibles, reservar, consultar las reservas propias, pagar la garantía y cancelar.
+  - Verificación: pestañas Buscar, Reservar y Mis reservas en [app.py](web/app.py) y pruebas [E2E](tests/e2e/test_flujos_e2e.py).
+- **RF-34 [Nuevo]:** La aplicación web debe comunicarse con el sistema solo por HTTP con la API `/v2/`, sin importar el dominio ni los casos de uso.
+  - Verificación: [cliente.py](web/cliente.py) usa `API_URL` y la web no importa `implementacion/`.
+- **RF-35 [Nuevo]:** Reenviar un formulario de la web (doble clic o recarga) no debe crear una segunda reserva ni un segundo cobro.
+  - Verificación: la web reutiliza la misma `Idempotency-Key` y la API devuelve la misma respuesta (RNF-06).
+- **RF-36 [Nuevo]:** La API debe exponer `GET /health` con el estado, el ambiente y el SHA del commit que se ejecuta.
+  - Verificación: `/health` de los cuatro servicios en [Servicios y evidencias](#servicios-y-evidencias).
+
+### Requerimientos no funcionales (uno por incidente)
+
+- **RNF-16 [Nuevo] (incidente 1):** Ningún cambio llega a `dev` ni a `main` sin un PR aprobado por otra persona y con los checks `calidad` y `punta_a_punta` en verde (`main` además exige `origen`: el PR debe venir de `dev`). Nadie puede saltarse estas reglas, ni los administradores. Desplegar en `prod` requiere la aprobación de otra persona.
+  - Verificación: reglas de protección de `dev` y `main`, environment `prod` con `Prevent self-review` y la [aprobación de prod](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50562431881). Cambiar la ventana del capitán de 24 h a 2 h hace fallar `test_politica_cancelacion_capitan_exige_24_horas_y_estudiante_2_horas` en `calidad`.
+- **RNF-17 [Nuevo] (incidente 2):** Cada PR a `dev` ejecuta las pruebas unitarias, de integración con PostgreSQL y E2E, con al menos 80 % de cobertura. Romper la regla de 2 reservas por recurso al día hace fallar el PR. Una rama de trabajo se integra a `dev` en menos de 3 días.
+  - Verificación: jobs `calidad` (`--cov-fail-under=80`) y `punta_a_punta`, escenario 3 en pytest y la mediana de 5,17 h entre apertura y merge (pregunta de diseño 1).
+- **RNF-18 [Nuevo] (incidente 3):** La API y la web se ejecutan en contenedores con Python 3.12 fijado en la imagen. La imagen que se despliega en `dev` y `prod` es exactamente la que pasó las pruebas en CI, identificada por el SHA del commit.
+  - Verificación: `FROM python:3.12-slim` en ambos Dockerfiles, `python-version: "3.12"` en CI y el paso `Validar /health con docker run` de `publicar`.
+- **RNF-19 [Nuevo] (incidente 4):** Ninguna prueba se ejecuta contra la base de producción. `dev` y `prod` usan bases distintas, en cuentas de Render distintas, y las pruebas de CI usan un PostgreSQL temporal que se destruye al terminar.
+  - Verificación: `DATABASE_URL` distinta en cada servicio de Render, servicio `postgres:16` en `calidad` y Compose en `punta_a_punta`.
+- **RNF-20 [Nuevo] (incidente 5):** Ninguna credencial (URL de base de datos, Deploy Hooks) está en el repositorio ni en su historial. Se guardan como secretos de GitHub Environments o como variables de Render.
+  - Verificación: `git log -p` no contiene URLs de Render ni contraseñas reales; `.env.example` solo trae los nombres de las variables.
+- **RNF-21 [Nuevo] (incidente 6):** El sistema debe permitir hacer rollback de producción a cualquier SHA ya publicado en menos de 10 minutos, sin reconstruir la imagen y con la aprobación de `prod`.
+  - Verificación: [rollback.yml](.github/workflows/rollback.yml); el [ejercicio de rollback](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50563570545) tardó 3 min 58 s.
+- **RNF-22 [Nuevo] (incidente 7):** Cualquier persona puede saber en segundos qué versión corre en cada ambiente: `/health` de la API y `/app/static/version.txt` de la web devuelven el SHA del commit desplegado. Si no coincide con el commit esperado, el despliegue falla.
+  - Verificación: job `humo` compara ambos SHA con `github.sha`.
+
 ## Ejecutar localmente
 
 Requisitos para la aplicación completa: Docker y Docker Compose. Desde la raíz del repositorio:
@@ -102,12 +134,10 @@ Imágenes en GHCR: `ghcr.io/juandat-3/reservau-api` y `ghcr.io/juandat-3/reserva
 | --- | --- | --- | --- |
 | Valeria (`@ValeriaAlanuca`) | API con FastAPI y `/health` con el SHA del commit. | [#31](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/31), [#29](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/29), [#9](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/9) | [#19](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/19#pullrequestreview-6415624702), [#12](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/12#pullrequestreview-6414852762), [#17](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/17#pullrequestreview-6415511430) |
 | Wilkar (`@wilkarr`) | Base de datos PostgreSQL y TDD. | [#39](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/39), [#25](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/25), [#6](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/6) | [#4](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/4#pullrequestreview-6360878028), [#43](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/43#pullrequestreview-6427004636), [#35](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/35#pullrequestreview-6427021015) |
-| Jhoan (`@JhoanL2005`) | Aplicación Streamlit y requisitos de los siete incidentes. | [#27](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/27), [#19](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/19), [#12](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/12), [#8](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/8) | [#41](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/41#pullrequestreview-6427037366), [#17](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/17#pullrequestreview-6415506371), [#9](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/9#pullrequestreview-6418602981) |
+| Jhoan (`@JhoanL2005`) | Aplicación Streamlit. | [#27](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/27), [#19](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/19), [#12](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/12), [#8](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/8) | [#41](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/41#pullrequestreview-6427037366), [#17](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/17#pullrequestreview-6415506371), [#9](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/9#pullrequestreview-6418602981) |
 | Harvy (`@harvymhe`) | Docker y jobs `origen`, `calidad` y `punta_a_punta`. | [#37](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/37), [#34](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/34), [#24](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/24), [#22](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/22), [#4](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/4) | [#27](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/27#pullrequestreview-6425773822), [#8](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/8#pullrequestreview-6413804353), [#21](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/21#pullrequestreview-6425776143) |
 | Juan (`@JuanDAT-3`) | Producción en Render y jobs `publicar`, `desplegar` y `humo`, además del rollback. | [#43](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/43), [#41](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/41), [#35](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/35), [#17](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/17), [#5](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/5), [#1](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/1) | [#37](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/37#pullrequestreview-6427016313), [#34](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/34#pullrequestreview-6425834915), [#24](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/24#pullrequestreview-6418499677) |
-| Joshua (`@JoshuaVEc`) | Los 12 escenarios en pytest, cobertura del 80 %, pruebas E2E, diagramas hexagonal, de flujo y de despliegue, y README. | [#21](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/21), [#20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20) | [#19](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/19#pullrequestreview-6415778169), [#9](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/9#pullrequestreview-6415823582), [#6](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/6#pullrequestreview-6415837860) |
-
-Los PR de Joshua [#20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20) y [#21](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/21) están fusionados en `dev`. Los PR [#46 de documentación](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/46) y [#48 del escenario 10](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/48) están en revisión. La rúbrica cuenta los PR cuando se fusionan.
+| Joshua (`@JoshuaVEc`) | Los 12 escenarios en pytest, cobertura del 80 %, pruebas E2E, diagramas hexagonal, de flujo y de despliegue, y README. | [#48](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/48), [#46](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/46), [#21](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/21), [#20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20) | [#19](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/19#pullrequestreview-6415778169), [#9](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/9#pullrequestreview-6415823582), [#6](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/6#pullrequestreview-6415837860) |
 
 ## Preguntas de diseño
 
@@ -121,27 +151,27 @@ Los PR de Joshua [#20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20) y [#
 
 ## Decisiones de diseño
 
-| Decisión | Requerimiento o incidente | Alternativa evaluada | Qué se pierde sin la decisión | Dónde se verifica |
+| Decisión | Requerimiento que la justifica | Alternativa evaluada | Qué se pierde sin la decisión | Dónde se verifica |
 | --- | --- | --- | --- | --- |
-| Ramas de trabajo desde `dev` y promoción a `main` | Integración frecuente, incidentes 1 y 2 | Ramas largas independientes | Detectar conflictos y regresiones temprano | [Flujo de desarrollo](docs/diagramas.md#flujo-de-desarrollo), job `origen` |
-| Protección de ambas ramas | Revisiones, checks y bloqueo de bypass, incidente 1 | Revisión informal | Evidencia verificable del control de merge | [Configuración de ramas en GitHub](https://github.com/JuanDAT-3/ReservaU-Pset4/settings/branches) y job `origen` |
-| Calidad, E2E, publicación, despliegue y humo | Detectar regresiones y diferencias del entorno, incidentes 2 y 3 | Validación manual local | Repetibilidad y validación de la versión desplegada | [CI/CD](.github/workflows/ci-cd.yml) |
-| Imágenes por SHA | Trazabilidad y recuperación, incidentes 6 y 7 | Tag mutable de entorno como identificador | Reconocer el artefacto exacto y restaurarlo | `publicar`, `/health` y `/app/static/version.txt` |
-| Entornos `dev` y `prod` | Separar trabajo y servicio real, incidente 4 | Un solo entorno compartido | Aislamiento del despliegue | GitHub Environments y Render |
-| Aprobación de `prod` | Control de liberación, incidentes 1 y 6 | Despliegue productivo automático | Revisión operativa antes de liberar y recuperar una versión | Environment `prod`, con `Prevent self-review` |
-| Bases de datos separadas | Evitar datos de prueba en producción, incidente 4 | Una sola base compartida | Aislamiento de datos | `DATABASE_URL` interna para prod y externa para dev en Render, con PostgreSQL temporal en CI |
-| Secretos fuera del repositorio | Proteger credenciales, incidente 5 | Guardar configuración privada en Git | Separación entre credenciales y código | [Mapa de configuración](docs/diagramas.md#despliegue) |
-| Rollback con imágenes existentes | Recuperación por SHA, incidente 6 | Reconstruir y desplegar un commit viejo | Restaurar el mismo artefacto ya publicado | [rollback.yml](.github/workflows/rollback.yml) |
-| Web cliente de `/v2/` por HTTP | Aplicación web y separación hexagonal | Importar los casos de uso en Streamlit | Independencia de la web y de la API | [cliente.py](web/cliente.py), [app.py](web/app.py) |
+| Ramas de trabajo desde `dev` y promoción a `main` | RNF-16, RNF-17 (incidentes 1 y 2) | Ramas largas independientes | Detectar conflictos y regresiones temprano | [Flujo de desarrollo](docs/diagramas.md#flujo-de-desarrollo), job `origen` |
+| Protección de ambas ramas | RNF-16 (incidente 1) | Revisión informal | Evidencia verificable del control de merge | [Configuración de ramas en GitHub](https://github.com/JuanDAT-3/ReservaU-Pset4/settings/branches) y job `origen` |
+| Calidad, E2E, publicación, despliegue y humo | RNF-17, RNF-18, RNF-22 (incidentes 2, 3 y 7) | Validación manual local | Repetibilidad y validación de la versión desplegada | [CI/CD](.github/workflows/ci-cd.yml) |
+| Imágenes por SHA | RNF-21, RNF-22 (incidentes 6 y 7) | Tag mutable de entorno como identificador | Reconocer el artefacto exacto y restaurarlo | `publicar`, `/health` y `/app/static/version.txt` |
+| Entornos `dev` y `prod` | RNF-19 (incidente 4) | Un solo entorno compartido | Aislamiento del despliegue | GitHub Environments y Render |
+| Aprobación de `prod` | RNF-16, RNF-21 (incidentes 1 y 6) | Despliegue productivo automático | Revisión operativa antes de liberar y recuperar una versión | Environment `prod`, con `Prevent self-review` |
+| Bases de datos separadas | RNF-19 (incidente 4) | Una sola base compartida | Aislamiento de datos | `DATABASE_URL` interna para prod y externa para dev en Render, con PostgreSQL temporal en CI |
+| Secretos fuera del repositorio | RNF-20 (incidente 5) | Guardar configuración privada en Git | Separación entre credenciales y código | [Mapa de configuración](docs/diagramas.md#despliegue) |
+| Rollback con imágenes existentes | RNF-21 (incidente 6) | Reconstruir y desplegar un commit viejo | Restaurar el mismo artefacto ya publicado | [rollback.yml](.github/workflows/rollback.yml) |
+| Web cliente de `/v2/` por HTTP | RF-33, RF-34, RF-35 y RNF-13 | Importar los casos de uso en Streamlit | Independencia de la web y de la API | [cliente.py](web/cliente.py), [app.py](web/app.py) |
 
 ### Trazabilidad de incidentes
 
-| Incidente | Verificación y evidencia | Recuperación o control |
-| --- | --- | --- |
-| La ventana del capitán pasó de 24 h a 2 h | `test_politica_cancelacion_capitan_exige_24_horas_y_estudiante_2_horas` en [test_dominio.py](https://github.com/JuanDAT-3/ReservaU-Pset4/blob/c3aa6ff4d638748c18e43c6b41c435de8d3da5e6/tests/unitarias/test_dominio.py#L165). La política exige 24 h al capitán y 2 h al estudiante. | El check `calidad` ejecuta la prueba unitaria. La revisión y los checks requeridos del PR protegen el merge, y `origen` exige que el PR a `main` venga de `dev`. Si se despliega la regresión, recuperar el SHA sano con [rollback.yml](.github/workflows/rollback.yml). El ejercicio documentado tardó 3 min 58 s. |
-| Se perdió el límite de dos reservas | [E2E](tests/e2e/test_flujos_e2e.py) y [prueba de contrato](implementacion/tests/test_repositorio_postgres.py) | `calidad` y `punta_a_punta` antes de promover un cambio. |
-| Diferencias de versión de Python | [Dockerfile de API](implementacion/Dockerfile), [Dockerfile web](web/Dockerfile) y CI | Probar los contenedores y desplegar el artefacto identificado por SHA. |
-| Reservas ficticias visibles | PostgreSQL temporal para CI y bases separadas por entorno en el [diseño de despliegue](docs/diagramas.md#despliegue) | Ejecutar las pruebas sobre la base temporal y revisar la separación de las conexiones en Render. |
-| Credenciales en el historial | [Plantilla local](.env.example) con valores ilustrativos, secretos de los entornos y variables en Render | Revocar y rotar una credencial expuesta en el servicio que la emite. |
-| Rollback lento | [Workflow manual por SHA](.github/workflows/rollback.yml) y paso de humo | Recuperar la imagen existente y medir el tiempo real del rollback. |
-| Versión desplegada desconocida | `/health` y la versión estática de la web identifican el SHA que [humo](.github/workflows/ci-cd.yml) compara | Consultar ambos servicios y contrastarlos con el commit esperado. |
+| Incidente | Requerimiento | Verificación y evidencia | Recuperación o control |
+| --- | --- | --- | --- |
+| La ventana del capitán pasó de 24 h a 2 h | RNF-16 | `test_politica_cancelacion_capitan_exige_24_horas_y_estudiante_2_horas` en [test_dominio.py](https://github.com/JuanDAT-3/ReservaU-Pset4/blob/c3aa6ff4d638748c18e43c6b41c435de8d3da5e6/tests/unitarias/test_dominio.py#L165). La política exige 24 h al capitán y 2 h al estudiante. | El check `calidad` ejecuta la prueba unitaria. La revisión y los checks requeridos del PR protegen el merge, y `origen` exige que el PR a `main` venga de `dev`. Si se despliega la regresión, recuperar el SHA sano con [rollback.yml](.github/workflows/rollback.yml). El ejercicio documentado tardó 3 min 58 s. |
+| Se perdió el límite de dos reservas | RNF-17 | [E2E](tests/e2e/test_flujos_e2e.py) y [prueba de contrato](implementacion/tests/test_repositorio_postgres.py) | `calidad` y `punta_a_punta` antes de promover un cambio. |
+| Diferencias de versión de Python | RNF-18 | [Dockerfile de API](implementacion/Dockerfile), [Dockerfile web](web/Dockerfile) y CI | Probar los contenedores y desplegar el artefacto identificado por SHA. |
+| Reservas ficticias visibles | RNF-19 | PostgreSQL temporal para CI y bases separadas por entorno en el [diseño de despliegue](docs/diagramas.md#despliegue) | Ejecutar las pruebas sobre la base temporal y revisar la separación de las conexiones en Render. |
+| Credenciales en el historial | RNF-20 | [Plantilla local](.env.example) sin valores, secretos de los entornos y variables en Render | Revocar y rotar una credencial expuesta en el servicio que la emite. |
+| Rollback lento | RNF-21 | [Workflow manual por SHA](.github/workflows/rollback.yml) y paso de humo | Recuperar la imagen existente y medir el tiempo real del rollback. |
+| Versión desplegada desconocida | RNF-22 | `/health` y la versión estática de la web identifican el SHA que [humo](.github/workflows/ci-cd.yml) compara | Consultar ambos servicios y contrastarlos con el commit esperado. |
