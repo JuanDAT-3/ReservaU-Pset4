@@ -6,6 +6,9 @@ espera o las ventanas de cancelación de 2 h / 24 h) utilizan RelojSimulado en p
 y de integración; intencionalmente NO se prueban como e2e.
 """
 
+import os
+
+import httpx
 import pytest
 
 from .conftest import clave_unica, fecha_unica
@@ -14,13 +17,19 @@ pytestmark = pytest.mark.e2e
 
 
 def test_e2e_health_devuelve_estado_entorno_y_sha(cliente_http):
+    esperado = os.getenv("GITHUB_SHA") or os.getenv("COMMIT_SHA") or "local"
+    web = (os.getenv("WEB_URL") or "http://127.0.0.1:8501").rstrip("/")
     resp = cliente_http.get("/health")
 
     assert resp.status_code == 200
     datos = resp.json()
     assert datos["estado"] == "ok"
     assert datos.get("entorno")
-    assert datos.get("commit") or datos.get("sha")
+    assert datos["commit"] == esperado, "La API ejecuta otra versión"
+
+    version = httpx.get(f"{web}/app/static/version.txt", timeout=10)
+    assert version.status_code == 200
+    assert version.text.strip() == esperado, "La web ejecuta otra versión"
 
 
 def test_e2e_busqueda_disponibilidad_jerarquica(cliente_http):

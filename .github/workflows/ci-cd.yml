@@ -121,6 +121,7 @@ jobs:
     env:
       COMMIT_SHA: ${{ github.sha }}
       API_URL: http://127.0.0.1:8000
+      WEB_URL: http://127.0.0.1:8501
       PYTHONPATH: ${{ github.workspace }}/implementacion
     steps:
       - uses: actions/checkout@v4
