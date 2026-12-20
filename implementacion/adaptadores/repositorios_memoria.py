@@ -3,8 +3,12 @@ import json
 import threading
 import time
 
-from casos_de_uso.puertos import (RepositorioCalendarios, RepositorioGarantias, RepositorioListasEspera,
-                                  RepositorioSolicitantes)
+from casos_de_uso.puertos import (
+    RepositorioCalendarios,
+    RepositorioGarantias,
+    RepositorioListasEspera,
+    RepositorioSolicitantes,
+)
 from dominio.calendario import CalendarioRecurso
 from dominio.errores import ConflictoDeVersionError
 from dominio.lista_espera import ListaEspera

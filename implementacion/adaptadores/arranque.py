@@ -1,22 +1,58 @@
+import os
 from dataclasses import dataclass
 from datetime import datetime, time
+
+from casos_de_uso.lista_espera import (
+    AceptarOferta,
+    GestorListaEspera,
+    UnirseListaEspera,
+    VencerOfertas,
+)
+from casos_de_uso.pagos import ServicioGarantias
+from casos_de_uso.reservas import (
+    BuscarEspaciosDisponibles,
+    CancelarReserva,
+    PagarGarantia,
+    ReservarRecurso,
+)
+from casos_de_uso.servicios import Servicios
+from dominio.configuracion import ConfiguracionReglas
+from dominio.espacios import (
+    Cancha,
+    CanchaDivisible,
+    Edificio,
+    Equipo,
+    Piso,
+    Proyector,
+    Sala,
+    Sede,
+)
+from dominio.eventos import LIBERADA, OCUPADA
+from dominio.solicitante import RolAdministrador, RolCapitan, RolEstudiante, Solicitante
 
 from adaptadores.api import ApiReservaU, BalanceadorDeCarga, RedSimulada
 from adaptadores.basicos import AlmacenCompartido, RelojSimulado, TrazadorConsola
 from adaptadores.cache import CacheDisponibilidadMemoria, InvalidadorCache
-from adaptadores.mensajeria import (ColaEnMemoria, NotificadorCorreoInstitucional, NotificadorMensajeTexto,
-                                    PasarelaPagosSimulada, TrabajadorNotificaciones, TrabajadorPagos)
+from adaptadores.mensajeria import (
+    ColaEnMemoria,
+    NotificadorCorreoInstitucional,
+    NotificadorMensajeTexto,
+    PasarelaPagosSimulada,
+    TrabajadorNotificaciones,
+    TrabajadorPagos,
+)
+from adaptadores.repositorio_postgres import (
+    AlmacenPostgres,
+    RepositorioCalendariosPostgres,
+    RepositorioGarantiasPostgres,
+)
 from adaptadores.repositorio_sqlite import RepositorioCalendariosSQLite
-from adaptadores.repositorios_memoria import (RepositorioCalendariosMemoria, RepositorioGarantiasMemoria,
-                                              RepositorioListasMemoria, RepositorioSolicitantesMemoria)
-from casos_de_uso.lista_espera import AceptarOferta, GestorListaEspera, UnirseListaEspera, VencerOfertas
-from casos_de_uso.pagos import ServicioGarantias
-from casos_de_uso.reservas import BuscarEspaciosDisponibles, CancelarReserva, PagarGarantia, ReservarRecurso
-from casos_de_uso.servicios import Servicios
-from dominio.configuracion import ConfiguracionReglas
-from dominio.espacios import CanchaDivisible, Cancha, Edificio, Equipo, Piso, Proyector, Sala, Sede
-from dominio.eventos import LIBERADA, OCUPADA
-from dominio.solicitante import RolAdministrador, RolCapitan, RolEstudiante, Solicitante
+from adaptadores.repositorios_memoria import (
+    RepositorioCalendariosMemoria,
+    RepositorioGarantiasMemoria,
+    RepositorioListasMemoria,
+    RepositorioSolicitantesMemoria,
+)
 
 
 def construir_campus() -> list[Sede]:
@@ -68,16 +104,23 @@ class Sistema:
     vencer_ofertas: VencerOfertas
 
 
-def construir_sistema(repositorio: str = "memoria") -> Sistema:
+def construir_sistema(repositorio: str | None = None) -> Sistema:
     config = ConfiguracionReglas()
     traza = TrazadorConsola()
     reloj = RelojSimulado(datetime(2027, 3, 1, 8, 0))
-    almacen = AlmacenCompartido()
-    calendarios = RepositorioCalendariosSQLite() if repositorio == "sqlite" else RepositorioCalendariosMemoria()
+    modo = repositorio or ("postgres" if os.getenv("DATABASE_URL") else "memoria")
+    if modo == "postgres":
+        calendarios = RepositorioCalendariosPostgres()
+        almacen = AlmacenPostgres(pool=calendarios._pool)
+        garantias = RepositorioGarantiasPostgres(pool=calendarios._pool)
+    else:
+        almacen = AlmacenCompartido()
+        calendarios = RepositorioCalendariosSQLite() if modo == "sqlite" else RepositorioCalendariosMemoria()
+        garantias = RepositorioGarantiasMemoria()
     cache = CacheDisponibilidadMemoria(reloj, config.ttl_cache_segundos)
     cola = ColaEnMemoria()
     pasarela = PasarelaPagosSimulada()
-    servicio_pagos = ServicioGarantias(RepositorioGarantiasMemoria(), pasarela, almacen, reloj, traza)
+    servicio_pagos = ServicioGarantias(garantias, pasarela, almacen, reloj, traza)
     s = Servicios(construir_campus(), calendarios, RepositorioListasMemoria(),
                   RepositorioSolicitantesMemoria(construir_usuarios()), cache, cola, reloj, almacen, traza,
                   pagos=servicio_pagos)

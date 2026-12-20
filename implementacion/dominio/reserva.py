@@ -4,8 +4,13 @@ from datetime import datetime, time
 from enum import Enum
 
 from dominio.franja import Franja
-from dominio.politicas import (EstadoReserva, PoliticaAnulacionAdministrativa, PoliticaCancelacion,
-                               PoliticaCancelacionCapitan, PoliticaCancelacionEstudiante)
+from dominio.politicas import (
+    EstadoReserva,
+    PoliticaAnulacionAdministrativa,
+    PoliticaCancelacion,
+    PoliticaCancelacionCapitan,
+    PoliticaCancelacionEstudiante,
+)
 
 
 class ResultadoReserva(Enum):
