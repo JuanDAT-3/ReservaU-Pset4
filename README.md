@@ -14,12 +14,12 @@ Continúan la numeración del [PSet 3](https://github.com/JuanDAT-3/ReservaU-Pse
 
 ### Requerimientos funcionales
 
-- **RF-33 [Nuevo]:** El sistema debe ofrecer una aplicación web que permita, desde el navegador, buscar espacios disponibles, reservar, consultar las reservas propias, pagar la garantía y cancelar.
-  - Verificación: pestañas Buscar, Reservar y Mis reservas en [app.py](web/app.py) y pruebas [E2E](tests/e2e/test_flujos_e2e.py).
+- **RF-33 [Nuevo]:** El sistema debe ofrecer una aplicación web que permita, desde el navegador, buscar espacios disponibles, reservar, ver las reservas hechas en la sesión o consultar cualquiera por su id, pagar la garantía y cancelar.
+  - Verificación: pruebas con `AppTest` en [test_app.py](web/tests/test_app.py): `test_buscar_muestra_los_recursos_libres`, `test_reservar_muestra_la_confirmacion_y_la_agrega_a_mis_reservas`, `test_pagar_la_garantia_dos_veces_cobra_una_sola_vez`, `test_cancelar_cambia_el_estado_y_quita_los_botones_de_la_reserva` y `test_consultar_por_id_agrega_la_reserva_de_otra_sesion`.
 - **RF-34 [Nuevo]:** La aplicación web debe comunicarse con el sistema solo por HTTP con la API `/v2/`, sin importar el dominio ni los casos de uso.
-  - Verificación: [cliente.py](web/cliente.py) usa `API_URL` y la web no importa `implementacion/`.
+  - Verificación: `test_la_app_no_importa_el_dominio_ni_los_casos_de_uso` en [test_app.py](web/tests/test_app.py) revisa que `app.py` y `cliente.py` no importen `dominio`, `casos_de_uso` ni `adaptadores`; corre en `calidad`.
 - **RF-35 [Nuevo]:** Reenviar un formulario de la web (doble clic o recarga) no debe crear una segunda reserva ni un segundo cobro.
-  - Verificación: la web reutiliza la misma `Idempotency-Key` y la API devuelve la misma respuesta (RNF-06).
+  - Verificación: la web reutiliza la misma `Idempotency-Key` (RNF-06); lo prueban `test_pulsar_reservar_dos_veces_no_crea_dos_reservas`, `test_respuesta_perdida_al_reservar_y_reenvio_desde_la_app_no_duplica` y `test_pagar_la_garantia_dos_veces_cobra_una_sola_vez` en [test_app.py](web/tests/test_app.py).
 - **RF-36 [Nuevo]:** La API debe exponer `GET /health` con el estado, el ambiente y el SHA del commit que se ejecuta.
   - Verificación: `/health` de los cuatro servicios en [Servicios y evidencias](#servicios-y-evidencias).
 
