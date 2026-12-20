@@ -57,7 +57,7 @@ El arranque también admite calendarios en memoria o SQLite. `simulacion.py` usa
 
 ## Flujo de desarrollo
 
-El PSet exige una aprobación de otro integrante, `calidad` y `punta_a_punta` en ambas ramas y `origen` en `main`. También exige bloquear pushes directos, forzados, eliminación y bypass. La API pública de GitHub muestra las ramas protegidas pero no enumera checks obligatorios. La aplicación de esas reglas se confirma en los ajustes del repositorio.
+El PSet exige una aprobación de otro integrante, `calidad` y `punta_a_punta` en ambas ramas y `origen` en `main`. También exige bloquear pushes directos, forzados, eliminación y bypass. GitHub muestra ambas ramas como protegidas. Los checks de cada PR se consultan en GitHub Actions y las reglas de protección se administran en los ajustes del repositorio.
 
 ```mermaid
 flowchart TD
@@ -118,18 +118,18 @@ flowchart TD
         direction TB
         WebDev["reservau-web-dev · Existing Image"]
         ApiDev["reservau-api-dev · Existing Image"]
-        DbDev[("PostgreSQL de desarrollo")]
+        DbDev[("PostgreSQL dev<br/>Segunda cuenta de Render")]
         WebDev -->|"HTTP /v2/ · API_URL"| ApiDev
-        ApiDev -->|"DATABASE_URL"| DbDev
+        ApiDev -->|"DATABASE_URL · External Database URL"| DbDev
     end
 
     subgraph Prod["Render Free · producción"]
         direction TB
         WebProd["reservau-web-prod · Existing Image"]
         ApiProd["reservau-api-prod · Existing Image"]
-        DbProd[("PostgreSQL de producción")]
+        DbProd[("PostgreSQL prod<br/>Cuenta principal de Render")]
         WebProd -->|"HTTP /v2/ · API_URL"| ApiProd
-        ApiProd -->|"DATABASE_URL"| DbProd
+        ApiProd -->|"DATABASE_URL · Internal Database URL"| DbProd
     end
 
     DevDeploy -->|"deploy hooks con imgURL por SHA"| Dev
@@ -142,9 +142,9 @@ flowchart TD
 | --- | --- |
 | GitHub Actions | `GITHUB_TOKEN` automático con `packages: write` en `publicar` y `packages: read` en el rollback. |
 | GitHub Environments `dev` y `prod` | Secretos `RENDER_DEPLOY_HOOK_API` y `RENDER_DEPLOY_HOOK_WEB`. Variables `API_URL` y `WEB_URL` para humo. Cada entorno usa sus propios valores. |
-| Servicios API en Render | `DATABASE_URL` de la base del entorno, `ENTORNO`, `PORT` y health check en `/health`. Si el servicio y su base están en cuentas distintas, se usa la URL externa de esa base. |
+| Servicios API en Render | `DATABASE_URL` de la base del entorno, `ENTORNO`, `PORT` y health check en `/health`. En producción se usa la Internal Database URL de la cuenta principal. En desarrollo se usa la External Database URL de la segunda cuenta. |
 | Servicios web en Render | `API_URL` de la API del mismo entorno y `PORT`. |
 | Credencial de registro en Render | Token con `read:packages` si las imágenes de GHCR son privadas. |
 | Imágenes Docker | `COMMIT_SHA` se pasa al construir ambas imágenes. La API lo devuelve en `/health` y la web lo publica en `/app/static/version.txt`. |
 
-El rollback comparte el límite de concurrencia de producción con el despliegue normal. Después de recuperar el SHA solicitado, humo verifica ambas versiones y la respuesta HTTP 200 de la web. Los nombres de servicios y las bases separadas corresponden al diseño exigido por el PSet. El [run de desarrollo](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50554845048) confirma un despliegue y humo exitosos en `dev`. [CI/CD](../.github/workflows/ci-cd.yml) · [Rollback](../.github/workflows/rollback.yml) · [Compose](../compose.yaml)
+El rollback comparte el límite de concurrencia de producción con el despliegue normal. Después de recuperar el SHA solicitado, humo verifica ambas versiones y la respuesta HTTP 200 de la web. Los runs de [desarrollo](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50554845048) y [producción](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50562431881) registran un despliegue y humo exitosos en sus respectivos entornos. [CI/CD](../.github/workflows/ci-cd.yml) · [Rollback](../.github/workflows/rollback.yml) · [Compose](../compose.yaml)
