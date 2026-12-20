@@ -1,0 +1,4 @@
+-r implementacion/requirements-dev.txt
+-r web/requirements-dev.txt
+
+ruff
