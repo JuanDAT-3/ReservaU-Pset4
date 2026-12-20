@@ -75,7 +75,7 @@ python -m pytest . -m "not e2e" --cov=implementacion/dominio --cov=implementacio
 
 Para incluir las variantes PostgreSQL en la integración, exportar `TEST_DATABASE_URL` de una base exclusiva para pruebas. Las fixtures pueden limpiar sus tablas. En CI, el job [calidad](.github/workflows/ci-cd.yml) también exige por separado el 80 % en cada uno de los dos directorios. El [PR #20](https://github.com/JuanDAT-3/ReservaU-Pset4/pull/20) incorporó las suites `tests/unitarias` y `tests/integracion` a `dev`.
 
-Las pruebas E2E hacen peticiones HTTP contra el entorno local de Compose. Después de iniciarlo:
+Las pruebas E2E consultan `/health` de la API y `/app/static/version.txt` de la web. En GitHub Actions ambas versiones deben coincidir con `GITHUB_SHA`. En local se espera `local` por defecto. Para probar otro SHA, exportar `COMMIT_SHA` antes de construir con Compose y mantenerlo en la misma terminal al ejecutar pytest. Si se cambian los puertos, ajustar `API_URL` y `WEB_URL` para las pruebas.
 
 ```bash
 python -m pytest tests/e2e -m e2e -v -ra

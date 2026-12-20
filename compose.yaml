@@ -35,7 +35,10 @@ services:
       test: ["CMD", "python", "-m", "adaptadores.salud_contenedor"]
 
   web:
-    build: ./web
+    build:
+      context: ./web
+      args:
+        COMMIT_SHA: ${COMMIT_SHA:-local}
     environment:
       API_URL: http://api:8000
       PORT: "8501"
