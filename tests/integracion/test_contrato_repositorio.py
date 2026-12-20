@@ -24,9 +24,9 @@ def repositorio_calendarios(request):
         yield RepositorioCalendariosSQLite()
         return
 
-    url = os.getenv("DATABASE_URL", "").strip()
+    url = os.getenv("TEST_DATABASE_URL", "").strip()
     if not url:
-        pytest.skip("DATABASE_URL no está configurada para ejecutar el contrato contra PostgreSQL")
+        pytest.skip("TEST_DATABASE_URL no está configurada para ejecutar el contrato contra PostgreSQL")
 
     try:
         from adaptadores.repositorio_postgres import RepositorioCalendariosPostgres

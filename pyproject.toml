@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 pythonpath = ["implementacion"]
-testpaths = ["tests", "web/tests"]
+testpaths = ["tests", "implementacion/tests", "web/tests"]
 markers = [
     "e2e: pruebas de punta a punta contra la API levantada con Docker Compose",
 ]

@@ -82,9 +82,9 @@ def test_dos_instancias_fastapi_compartiendo_postgres_no_cobran_dos_veces():
     from datetime import datetime
 
     crear_app, TestClient = _obtener_dependencias_fastapi()
-    url = os.getenv("DATABASE_URL", "").strip()
+    url = os.getenv("TEST_DATABASE_URL", "").strip()
     if not url:
-        pytest.skip("DATABASE_URL no está configurada para probar dos instancias FastAPI con PostgreSQL")
+        pytest.skip("TEST_DATABASE_URL no está configurada para probar dos instancias FastAPI con PostgreSQL")
 
     try:
         from adaptadores.repositorio_postgres import RepositorioCalendariosPostgres
