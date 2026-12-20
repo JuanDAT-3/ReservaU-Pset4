@@ -144,7 +144,7 @@ flowchart TD
 | GitHub Environments `dev` y `prod` | Secretos `RENDER_DEPLOY_HOOK_API` y `RENDER_DEPLOY_HOOK_WEB`. Variables `API_URL` y `WEB_URL` para humo. Cada entorno usa sus propios valores. |
 | Servicios API en Render | `DATABASE_URL` de la base del entorno, `ENTORNO`, `PORT` y health check en `/health`. En producción se usa la Internal Database URL de la cuenta principal. En desarrollo se usa la External Database URL de la segunda cuenta. |
 | Servicios web en Render | `API_URL` de la API del mismo entorno y `PORT`. |
-| Credencial de registro en Render | Token con `read:packages` si las imágenes de GHCR son privadas. |
+| Credencial de registro en Render | No se necesita: las imágenes de GHCR son públicas. |
 | Imágenes Docker | `COMMIT_SHA` se pasa al construir ambas imágenes. La API lo devuelve en `/health` y la web lo publica en `/app/static/version.txt`. |
 
 El rollback comparte el límite de concurrencia de producción con el despliegue normal. Después de recuperar el SHA solicitado, humo verifica ambas versiones y la respuesta HTTP 200 de la web. Los runs de [desarrollo](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50554845048) y [producción](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50562431881) registran un despliegue y humo exitosos en sus respectivos entornos. [CI/CD](../.github/workflows/ci-cd.yml) · [Rollback](../.github/workflows/rollback.yml) · [Compose](../compose.yaml)
