@@ -6,19 +6,8 @@ import uuid
 import adaptadores.api as modulo_api
 import pytest
 from adaptadores.api import Solicitud
-from adaptadores.arranque import construir_campus, construir_sistema, construir_usuarios
-from adaptadores.basicos import AlmacenCompartido, RelojSimulado, TrazadorConsola
-from adaptadores.cache import CacheDisponibilidadMemoria
-from adaptadores.mensajeria import ColaEnMemoria, PasarelaPagosSimulada
-from adaptadores.repositorios_memoria import (
-    RepositorioGarantiasMemoria,
-    RepositorioListasMemoria,
-    RepositorioSolicitantesMemoria,
-)
-from casos_de_uso.pagos import ServicioGarantias
-from casos_de_uso.reservas import BuscarEspaciosDisponibles, CancelarReserva, PagarGarantia, ReservarRecurso
-from casos_de_uso.servicios import Servicios
-from dominio.configuracion import ConfiguracionReglas
+from adaptadores.arranque import construir_sistema
+from adaptadores.repositorio_postgres import AlmacenPostgres
 
 
 def test_api_simulada_mapea_errores_y_health(sistema_memoria):
@@ -77,77 +66,64 @@ def test_fastapi_testclient_health_y_ciclo_v1_v2():
         assert cancel.json()["estado"] == "Cancelada"
 
 
-def test_dos_instancias_fastapi_compartiendo_postgres_no_cobran_dos_veces():
-    """Escenario 10 (PSet 4): dos aplicaciones FastAPI comparten PostgreSQL; el reintento tras caída no cobra doble."""
-    from datetime import datetime
-
+def test_dos_instancias_fastapi_compartiendo_postgres_no_cobran_dos_veces(monkeypatch):
+    """El reintento recupera el resultado de PostgreSQL tras perder la respuesta al cobro."""
     crear_app, TestClient = _obtener_dependencias_fastapi()
     url = os.getenv("TEST_DATABASE_URL", "").strip()
     if not url:
         pytest.skip("TEST_DATABASE_URL no está configurada para probar dos instancias FastAPI con PostgreSQL")
+    monkeypatch.setenv("DATABASE_URL", url)
 
+    dia_unico = f"2028-{(uuid.uuid4().int % 12) + 1:02d}-{(uuid.uuid4().int % 25) + 1:02d}"
+    clave_pago = f"pago-pg-{uuid.uuid4().hex}"
+    cabeceras_pago = {"Idempotency-Key": clave_pago}
+
+    sistema_1 = construir_sistema("postgres")
     try:
-        from adaptadores.repositorio_postgres import RepositorioCalendariosPostgres
-    except ImportError:
-        pytest.skip("adaptadores.repositorio_postgres todavía no está integrado en esta rama")
+        sistema_1.traza.silencio = True
+        app_1 = crear_app(sistema=sistema_1, entorno="ci", commit="sha-1")
+        assert isinstance(app_1.state.almacen, AlmacenPostgres)
 
-    repo_pg = RepositorioCalendariosPostgres(database_url=url)
-    try:
-        almacen = AlmacenCompartido()
-        pasarela = PasarelaPagosSimulada()
-        garantias = RepositorioGarantiasMemoria()
-        traza = TrazadorConsola()
-        traza.silencio = True
-        reloj = RelojSimulado(datetime(2027, 6, 1, 8, 0))
+        @app_1.middleware("http")
+        async def perder_respuesta_del_cobro(solicitud, siguiente):
+            respuesta = await siguiente(solicitud)
+            if solicitud.url.path == "/v2/pagos":
+                assert respuesta.status_code == 201
+                raise ConnectionResetError("La primera instancia perdió la respuesta del cobro")
+            return respuesta
 
-        def armar_casos(sufijo_instancia: str):
-            pagos = ServicioGarantias(garantias, pasarela, almacen, reloj, traza)
-            s = Servicios(
-                construir_campus(),
-                repo_pg,
-                RepositorioListasMemoria(),
-                RepositorioSolicitantesMemoria(construir_usuarios()),
-                CacheDisponibilidadMemoria(reloj, ConfiguracionReglas().ttl_cache_segundos),
-                ColaEnMemoria(),
-                reloj,
-                almacen,
-                traza,
-                pagos=pagos,
-            )
-            reservar = ReservarRecurso(s)
-            return {
-                "buscar": BuscarEspaciosDisponibles(s),
-                "reservar": reservar,
-                "pagar": PagarGarantia(s, reservar),
-                "cancelar": CancelarReserva(s),
-                "leer": lambda id_res: repo_pg.obtener(repo_pg.recurso_de(id_res)).obtener(id_res),
-            }
-
-        app_1 = crear_app(casos=armar_casos("api-1"), almacen=almacen, entorno="ci", commit="sha-1")
-        app_2 = crear_app(casos=armar_casos("api-2"), almacen=almacen, entorno="ci", commit="sha-1")
-
-        # Fecha única para evitar colisiones entre ejecuciones repetidas contra la misma BD
-        dia_unico = f"2028-{(uuid.uuid4().int % 12) + 1:02d}-{(uuid.uuid4().int % 25) + 1:02d}"
-        clave_pago = f"pago-pg-{uuid.uuid4().hex[:8]}"
-
-        with TestClient(app_1) as c1, TestClient(app_2) as c2:
-            res = c1.post(
+        with TestClient(app_1) as cliente_1:
+            reserva = cliente_1.post(
                 "/v2/reservas",
                 json={"usuario": "U2", "recurso": "CT", "fecha": dia_unico, "inicio": "10:00", "duracion_min": 60},
                 headers={"Idempotency-Key": f"res-{clave_pago}"},
             )
-            assert res.status_code == 201
-            id_reserva = res.json()["id"]
+            assert reserva.status_code == 201
+            id_reserva = reserva.json()["id"]
+            pago = {"id_reserva": id_reserva, "usuario": "U2", "monto_centavos": 500}
 
-            # Instancia 1 procesa el cobro y simulamos que la respuesta se pierde antes de llegar al cliente
-            pago_payload = {"id_reserva": id_reserva, "usuario": "U2", "monto_centavos": 500}
-            resp_1 = c1.post("/v2/pagos", json=pago_payload, headers={"Idempotency-Key": clave_pago})
-            assert resp_1.status_code == 201
+            with pytest.raises(ConnectionResetError, match="perdió la respuesta"):
+                cliente_1.post("/v2/pagos", json=pago, headers=cabeceras_pago)
 
-            # El cliente reintenta la misma clave contra la Instancia 2
-            resp_2 = c2.post("/v2/pagos", json=pago_payload, headers={"Idempotency-Key": clave_pago})
-            assert resp_2.status_code == 201
-            assert resp_2.json()["id_garantia"] == resp_1.json()["id_garantia"]
-            assert pasarela.cargos_de("U2") == 1
+            assert sistema_1.pasarela.cargos_de("U2") == 1
+            garantia = sistema_1.trabajador_pagos.servicio.garantias.por_reserva(id_reserva)
+            assert garantia is not None
     finally:
-        repo_pg.cerrar()
+        sistema_1.calendarios.cerrar()
+
+    sistema_2 = construir_sistema("postgres")
+    try:
+        sistema_2.traza.silencio = True
+        app_2 = crear_app(sistema=sistema_2, entorno="ci", commit="sha-1")
+        assert isinstance(app_2.state.almacen, AlmacenPostgres)
+        assert app_2.state.almacen is not app_1.state.almacen
+
+        with TestClient(app_2) as cliente_2:
+            respuesta = cliente_2.post("/v2/pagos", json=pago, headers=cabeceras_pago)
+
+        assert respuesta.status_code == 201
+        assert respuesta.json()["repetida"] is True
+        assert respuesta.json()["id_garantia"] == garantia.id_garantia
+        assert sistema_2.pasarela.cargos_de("U2") == 0
+    finally:
+        sistema_2.calendarios.cerrar()
