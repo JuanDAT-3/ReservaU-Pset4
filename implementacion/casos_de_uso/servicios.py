@@ -1,9 +1,19 @@
 from dataclasses import dataclass, field
 
-from casos_de_uso.puertos import (CacheDisponibilidad, ColaMensajes, GeneradorIds, Reloj, RepositorioCalendarios,
-                                  RepositorioListasEspera, RepositorioSolicitantes, ServicioPagos, Trazador)
 from dominio.espacios import Espacio
 from dominio.eventos import ObservadorCalendario
+
+from casos_de_uso.puertos import (
+    CacheDisponibilidad,
+    ColaMensajes,
+    GeneradorIds,
+    Reloj,
+    RepositorioCalendarios,
+    RepositorioListasEspera,
+    RepositorioSolicitantes,
+    ServicioPagos,
+    Trazador,
+)
 
 
 @dataclass

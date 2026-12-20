@@ -1,3 +1,4 @@
+import logging
 import threading
 from collections import deque
 
@@ -125,6 +126,7 @@ class TrabajadorPagos:
                 self.servicio.procesar_resultado(msg)
                 self.cola.confirmar("pagos", msg)
             except Exception as e:
+                logging.getLogger(__name__).exception("Error al procesar el mensaje de pago")
                 msg["intentos"] = msg.get("intentos", 0) + 1
                 if msg["intentos"] >= maximo:
                     self.cola.a_muertos("pagos", msg)

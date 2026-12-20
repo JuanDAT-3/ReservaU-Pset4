@@ -50,7 +50,7 @@ class ApiEnMemoria:
     def _atender(self, solicitud, c):
         ruta, metodo = solicitud.url.path, solicitud.method
         if ruta == "/health":
-            return 200, {"estado": "ok", "entorno": "pruebas", "sha": "0123456789abcdef"}
+            return 200, {"estado": "ok", "entorno": "pruebas", "commit": "0123456789abcdef"}
         if ruta == "/v2/disponibilidad":
             p = solicitud.url.params
             ocupados = {r["recurso"] for r in self._activas() if (r["fecha"], r["inicio"]) == (p["fecha"], p["inicio"])}
