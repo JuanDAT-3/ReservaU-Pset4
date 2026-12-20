@@ -1,159 +1,150 @@
-# Diagramas de Arquitectura, Flujo de Desarrollo y Despliegue
+# Diagramas de ReservaU PSet 4
 
-Estos tres diagramas corresponden exactamente con la arquitectura hexagonal del código, las reglas de GitHub y el pipeline de CI/CD configurado para **ReservaU (PSet 4)**.
+Los diagramas describen la arquitectura y los workflows integrados en `dev`. Los requisitos de protección de ramas y la configuración de Render que dependen del equipo se indican donde corresponden.
 
----
+## Arquitectura hexagonal
 
-## 1. Diagrama Hexagonal
-
-Muestra el núcleo de dominio y casos de uso sin dependencias externas, los puertos de entrada/salida, los nuevos adaptadores reales de PSet 4 (**FastAPI** y **PostgreSQL**) y la aplicación web en **Streamlit** como cliente HTTP de `/v2/`.
+Las flechas continuas del lado de entrada muestran llamadas. Las flechas punteadas van del adaptador que implementa una interfaz al puerto del núcleo. `arranque.py` configura las dependencias y elige PostgreSQL cuando recibe `DATABASE_URL`.
 
 ```mermaid
 flowchart LR
-    subgraph Cliente["Cliente Externo (Navegador / Web)"]
-        UI["Streamlit web/app.py"]
-        HTTPCli["Cliente HTTP web/cliente.py (solo /v2/ + Idempotency-Key)"]
-        UI --> HTTPCli
+    Browser["Navegador"]
+    subgraph Web["Aplicación web"]
+        UI["Streamlit · web/app.py"]
+        Client["Cliente HTTP · web/cliente.py"]
+        UI --> Client
     end
 
-    subgraph Entrada["Adaptadores de Entrada"]
-        FastAPI["API REST FastAPI + Uvicorn (/v1/, /v2/, /health)"]
-        RedSim["ApiReservaU / Balanceador (pruebas en memoria)"]
+    subgraph Entry["Adaptador de entrada"]
+        API["FastAPI + Uvicorn"]
+        Health["GET /health · estado, entorno y commit"]
+        API --> Health
     end
 
-    subgraph Nucleo["Núcleo Hexagonal (Sin dependencias de framework ni BD)"]
-        subgraph Casos["Casos de Uso y Puertos (implementacion/casos_de_uso/)"]
-            CU["ReservarRecurso, BuscarEspaciosDisponibles, CancelarReserva, PagarGarantia, UnirseListaEspera, AceptarOferta, VencerOfertas, ServicioGarantias"]
-            Puertos["Puertos ABC (puertos.py): RepositorioCalendarios, RepositorioListasEspera, RepositorioSolicitantes, RepositorioGarantias, Reloj, Notificador, PasarelaPagos, ColaMensajes, CacheDisponibilidad"]
-            CU --> Puertos
-        end
-
-        subgraph Dominio["Dominio (implementacion/dominio/)"]
-            Dom["CalendarioRecurso, Reserva, ListaEspera, Oferta, Garantia, Aviso, Espacio (Composite), Franja, Solicitante, PoliticaCancelacion, ConfiguracionReglas"]
-        end
-
-        CU --> Dom
+    subgraph Core["Núcleo hexagonal"]
+        direction TB
+        UseCases["Casos de uso de reservas,<br/>garantías y lista de espera"]
+        Domain["Dominio · calendarios, reservas, políticas y eventos"]
+        Storage["Puertos de calendarios, garantías y generación de IDs"]
+        Support["Puertos de listas, solicitantes, reloj,<br/>caché, pagos y mensajería"]
+        UseCases --> Domain
+        UseCases --> Storage
+        UseCases --> Support
     end
 
-    subgraph Salida["Adaptadores de Salida (implementacion/adaptadores/)"]
-        PG["RepositorioCalendariosPostgres (PostgreSQL / DATABASE_URL)"]
-        SQLite["RepositorioCalendariosSQLite (SQLite)"]
-        Mem["RepositoriosMemoria (Calendarios, Listas, Solicitantes, Garantías)"]
-        Cache["CacheDisponibilidadMemoria + InvalidadorCache"]
-        Cola["ColaEnMemoria + TrabajadorNotificaciones + TrabajadorPagos"]
-        Sim["Adaptadores Simulados: PasarelaPagosSimulada, NotificadorCorreoInstitucional, NotificadorMensajeTexto, RelojSimulado, AlmacenCompartido"]
+    subgraph Output["Adaptadores de salida"]
+        direction TB
+        Postgres["Repositorios PostgreSQL<br/>de calendarios y garantías"]
+        Store["AlmacenPostgres · IDs e idempotencia"]
+        Memory["Repositorios en memoria de listas y solicitantes"]
+        Sim["Reloj y pasarela simulados<br/>Caché y mensajería en memoria"]
+        Database[("PostgreSQL")]
     end
 
-    HTTPCli -->|"HTTP JSON /v2/ (API_URL)"| FastAPI
-    FastAPI --> CU
-    RedSim --> CU
-    Puertos -.->|"implementa"| PG
-    Puertos -.->|"implementa"| SQLite
-    Puertos -.->|"implementa"| Mem
-    Puertos -.->|"implementa"| Cache
-    Puertos -.->|"implementa"| Cola
-    Puertos -.->|"implementa"| Sim
+    Browser --> UI
+    Client -->|"HTTP /v2/ · API_URL<br/>Idempotency-Key en escrituras compatibles"| API
+    API -->|"Contratos /v1/ y /v2/"| UseCases
+    API -->|"Registro y recuperación de solicitudes idempotentes"| Store
+    Postgres -.-> Storage
+    Store -.-> Storage
+    Memory -.-> Support
+    Sim -.-> Support
+    Postgres --> Database
+    Store --> Database
 ```
 
----
+El arranque también admite calendarios en memoria o SQLite. `simulacion.py` usa `ApiReservaU`, `RedSimulada` y el balanceador del PSet 3. FastAPI reutiliza las dependencias creadas por el arranque y atiende HTTP sin pasar por esa red simulada. [Arranque](../implementacion/adaptadores/arranque.py) · [FastAPI](../implementacion/adaptadores/fastapi_app.py) · [Puertos](../implementacion/casos_de_uso/puertos.py)
 
-## 2. Diagrama de Flujo de Desarrollo
+## Flujo de desarrollo
 
-Describe la estrategia de ramas, las protecciones en `dev` y `main`, los checks obligatorios del pipeline y el flujo de aprobaciones hasta producción (y rollback).
+El PSet exige una aprobación de otro integrante, `calidad` y `punta_a_punta` en ambas ramas y `origen` en `main`. También exige bloquear pushes directos, forzados, eliminación y bypass. La API pública de GitHub muestra las ramas protegidas pero no enumera checks obligatorios. La aplicación de esas reglas se confirma en los ajustes del repositorio.
 
 ```mermaid
 flowchart TD
-    Issue["GitHub Issue (#N)"] --> Rama["Crear rama feat/* o fix/* desde dev"]
-    Rama --> DevLocal["Desarrollo + Pruebas locales / TDD (rojo -> verde)"]
-    DevLocal --> PRDev["Pull Request hacia dev (plantilla + Closes #N)"]
+    Issue["Issue en GitHub"] --> Work["Crear feat/* o fix/* desde dev"]
+    Work --> PRDev["PR a dev · plantilla y Closes #N"]
+    PRDev --> QualityDev["calidad · Ruff, unitarias e integración, cobertura ≥ 80 %"]
+    QualityDev --> E2EDev["punta_a_punta · Docker Compose y pytest -m e2e"]
+    PRDev --> ReviewDev["Revisión por otro integrante"]
+    E2EDev --> MergeDev["Merge a dev"]
+    ReviewDev --> MergeDev
+    MergeDev --> PushDev["Push a dev · calidad → punta_a_punta → publicar"]
+    PushDev --> AutoDev["Despliegue automático en dev → humo"]
 
-    subgraph ProtDev["Protección de rama dev (sin excepciones)"]
-        CheckCal1["Check obligatorio: calidad (ruff + unitarias + integracion + cov >= 80% + Postgres)"]
-        CheckE2E1["Check obligatorio: punta_a_punta (Docker Compose + pytest -m e2e)"]
-        Rev1["Mínimo 1 aprobación de otro integrante (sin push directo ni forzado)"]
-    end
-
-    PRDev --> CheckCal1 --> CheckE2E1 --> Rev1
-    Rev1 -->|"Merge a dev"| PushDev["Push en dev"]
-    PushDev --> AutoDev["Pipeline dev: calidad -> punta_a_punta -> publicar (ghcr.io) -> desplegar (env dev) -> humo"]
-
-    PushDev --> PRMain["Pull Request exclusivamente desde dev hacia main"]
-
-    subgraph ProtMain["Protección de rama main (sin excepciones)"]
-        CheckOrig["Check obligatorio: origen (falla si head_ref != dev)"]
-        CheckCal2["Check obligatorio: calidad"]
-        CheckE2E2["Check obligatorio: punta_a_punta"]
-        Rev2["Mínimo 1 aprobación de otro integrante"]
-    end
-
-    PRMain --> CheckOrig --> CheckCal2 --> CheckE2E2 --> Rev2
-    Rev2 -->|"Merge a main"| PushMain["Push en main"]
-    PushMain --> PubMain["Pipeline main: calidad -> punta_a_punta -> publicar (ghcr.io)"]
-    PubMain --> AprProd["Aprobación manual en GitHub Environment prod (Prevent self-review)"]
-    AprProd --> DepProd["desplegar (Render prod por SHA) -> humo (/health == SHA y web HTTP 200)"]
-
-    RollbackWF["rollback.yml (workflow_dispatch con SHA)"] --> AprProdRB["Aprobación manual en Environment prod"]
-    AprProdRB --> DepRB["Desplegar imágenes existentes en ghcr.io sin reconstruir -> humo"]
+    MergeDev --> PRMain["PR de dev a main en el mismo repositorio"]
+    PRMain --> Origin["origen · valida dev del mismo repositorio"]
+    PRMain --> QualityMain["calidad"]
+    QualityMain --> E2EMain["punta_a_punta"]
+    PRMain --> ReviewMain["Revisión por otro integrante"]
+    Origin --> MergeMain["Merge a main"]
+    E2EMain --> MergeMain
+    ReviewMain --> MergeMain
+    MergeMain --> PushMain["Push a main · calidad → punta_a_punta → publicar"]
+    PushMain --> ProdApproval["Aprobación del entorno prod · Prevent self-review"]
+    ProdApproval --> DeployProd["Despliegue por SHA en prod → humo"]
 ```
 
----
+Los PR ejecutan las validaciones. La publicación de imágenes y el despliegue se disparan con el push a `dev` o `main` tras el merge. El rollback es un flujo manual independiente. [CI/CD](../.github/workflows/ci-cd.yml) · [Plantilla de PR](../.github/pull_request_template.md)
 
-## 3. Diagrama de Despliegue y Ubicación de Secretos
-
-Muestra la infraestructura completa entre GitHub, GitHub Actions, `ghcr.io` y Render (entornos `dev` y `prod` en plan Free), detallando la ubicación exacta de cada secreto y variable de configuración.
+## Despliegue
 
 ```mermaid
-flowchart LR
-    subgraph Repo["GitHub Repository (JuanDAT-3/ReservaU-Pset4)"]
-        Code["Código fuente + Dockerfiles + .env.example (SIN valores secretos)"]
-        WF["Workflows: .github/workflows/ci-cd.yml y rollback.yml"]
+flowchart TD
+    Repo["GitHub · dev y main"] --> CI
+
+    subgraph Actions["GitHub Actions"]
+        direction TB
+        CI["calidad · PostgreSQL aislado en el job"]
+        E2E["punta_a_punta<br/>Compose temporal con db, API y web"]
+        Publish["publicar · build con COMMIT_SHA y validación"]
+        DevDeploy["desplegar · Environment dev"]
+        ProdDeploy["desplegar · Environment prod con aprobación"]
+        Smoke["humo · /health, HTTP 200<br/>y SHA de la web"]
+        Rollback["rollback.yml · ejecución manual con un SHA existente"]
+        CI --> E2E
+        E2E -->|"solo push"| Publish
+        Publish -->|"push a dev"| DevDeploy
+        Publish -->|"push a main"| ProdDeploy
+        Rollback -->|"aprueba prod y reutiliza las imágenes"| ProdDeploy
+        DevDeploy --> Smoke
+        ProdDeploy --> Smoke
     end
 
-    subgraph GHA["GitHub Actions Runner"]
-        Jobs["Jobs: origen -> calidad (servicio Postgres) -> punta_a_punta (Docker Compose) -> publicar -> desplegar -> humo / rollback"]
-        GHSec["Secretos runner: GITHUB_TOKEN automático (packages: write en publicar)"]
-    end
+    Registry["GHCR · reservau-api y reservau-web<br/>Tags SHA y dev o prod"]
+    Publish -->|"publica con GITHUB_TOKEN"| Registry
+    Registry -.->|"comprueba que existen ambas imágenes"| Rollback
 
-    subgraph EnvDev["GitHub Environment: dev (despliegue automático)"]
-        EnvDevVars["Secretos: RENDER_DEPLOY_HOOK_API, RENDER_DEPLOY_HOOK_WEB | Variables: API_URL, WEB_URL"]
-    end
-
-    subgraph EnvProd["GitHub Environment: prod (aprobación manual + Prevent self-review)"]
-        EnvProdVars["Secretos: RENDER_DEPLOY_HOOK_API, RENDER_DEPLOY_HOOK_WEB | Variables: API_URL, WEB_URL"]
-    end
-
-    subgraph GHCR["GitHub Container Registry (ghcr.io)"]
-        ImgAPI["ghcr.io/juandat-3/reservau-api (tags: SHA, dev, prod)"]
-        ImgWeb["ghcr.io/juandat-3/reservau-web (tags: SHA, dev, prod)"]
-    end
-
-    subgraph RenderDev["Render Free - Ambiente Desarrollo (Cuenta A)"]
-        ApiDev["reservau-api-dev | Vars/Secretos: DATABASE_URL, PORT, ENTORNO=dev, COMMIT_SHA | Health: /health"]
-        WebDev["reservau-web-dev | Vars: API_URL, PORT, ENTORNO=dev"]
-        DbDev[("PostgreSQL dev (Render Free Cuenta A)")]
-        WebDev -->|"HTTP /v2/"| ApiDev
+    subgraph Dev["Render Free · desarrollo"]
+        direction TB
+        WebDev["reservau-web-dev · Existing Image"]
+        ApiDev["reservau-api-dev · Existing Image"]
+        DbDev[("PostgreSQL de desarrollo")]
+        WebDev -->|"HTTP /v2/ · API_URL"| ApiDev
         ApiDev -->|"DATABASE_URL"| DbDev
     end
 
-    subgraph RenderProd["Render Free - Ambiente Producción (Cuenta B para BD aislada)"]
-        ApiProd["reservau-api-prod | Vars/Secretos: DATABASE_URL (External DB URL), PORT, ENTORNO=prod, COMMIT_SHA | Health: /health"]
-        WebProd["reservau-web-prod | Vars: API_URL, PORT, ENTORNO=prod"]
-        DbProd[("PostgreSQL prod (Render Free Cuenta B)")]
-        WebProd -->|"HTTP /v2/"| ApiProd
-        ApiProd -->|"External DATABASE_URL"| DbProd
+    subgraph Prod["Render Free · producción"]
+        direction TB
+        WebProd["reservau-web-prod · Existing Image"]
+        ApiProd["reservau-api-prod · Existing Image"]
+        DbProd[("PostgreSQL de producción")]
+        WebProd -->|"HTTP /v2/ · API_URL"| ApiProd
+        ApiProd -->|"DATABASE_URL"| DbProd
     end
 
-    Code --> Jobs
-    WF --> Jobs
-    GHSec -.-> Jobs
-    Jobs -->|"docker push (SHA + dev/prod)"| ImgAPI
-    Jobs -->|"docker push (SHA + dev/prod)"| ImgWeb
-    EnvDevVars -.->|"POST deploy hook + ?imgURL=...SHA"| ApiDev
-    EnvDevVars -.->|"POST deploy hook + ?imgURL=...SHA"| WebDev
-    EnvProdVars -.->|"POST deploy hook + ?imgURL=...SHA"| ApiProd
-    EnvProdVars -.->|"POST deploy hook + ?imgURL=...SHA"| WebProd
-    ImgAPI -->|"pull por SHA (credencial ghcr read:packages si privada)"| ApiDev
-    ImgWeb -->|"pull por SHA"| WebDev
-    ImgAPI -->|"pull por SHA"| ApiProd
-    ImgWeb -->|"pull por SHA"| WebProd
+    DevDeploy -->|"deploy hooks con imgURL por SHA"| Dev
+    ProdDeploy -->|"deploy hooks con imgURL por SHA"| Prod
+    Registry -.->|"Render descarga ambas imágenes por SHA"| Dev
+    Registry -.->|"Render descarga ambas imágenes por SHA"| Prod
 ```
+
+| Ubicación | Configuración |
+| --- | --- |
+| GitHub Actions | `GITHUB_TOKEN` automático con `packages: write` en `publicar` y `packages: read` en el rollback. |
+| GitHub Environments `dev` y `prod` | Secretos `RENDER_DEPLOY_HOOK_API` y `RENDER_DEPLOY_HOOK_WEB`. Variables `API_URL` y `WEB_URL` para humo. Cada entorno usa sus propios valores. |
+| Servicios API en Render | `DATABASE_URL` de la base del entorno, `ENTORNO`, `PORT` y health check en `/health`. Si el servicio y su base están en cuentas distintas, se usa la URL externa de esa base. |
+| Servicios web en Render | `API_URL` de la API del mismo entorno y `PORT`. |
+| Credencial de registro en Render | Token con `read:packages` si las imágenes de GHCR son privadas. |
+| Imágenes Docker | `COMMIT_SHA` se pasa al construir ambas imágenes. La API lo devuelve en `/health` y la web lo publica en `/app/static/version.txt`. |
+
+El rollback comparte el límite de concurrencia de producción con el despliegue normal. Después de recuperar el SHA solicitado, humo verifica ambas versiones y la respuesta HTTP 200 de la web. Los nombres de servicios y las bases separadas corresponden al diseño exigido por el PSet. El [run de desarrollo](https://github.com/JuanDAT-3/ReservaU-Pset4/actions/runs/50554845048) confirma un despliegue y humo exitosos en `dev`. [CI/CD](../.github/workflows/ci-cd.yml) · [Rollback](../.github/workflows/rollback.yml) · [Compose](../compose.yaml)
